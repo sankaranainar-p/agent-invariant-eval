@@ -15,6 +15,7 @@ authors:
     orcid: "https://orcid.org/0009-0006-1738-3863"
 repository-code: "https://github.com/sankaranainar-p/agent-invariant-eval"
 license: MIT
+doi: "10.5281/zenodo.24645030"
 version: "0.4.0"
 date-released: "2026-11-29"
 keywords:

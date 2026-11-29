@@ -4,6 +4,7 @@
 [![PyPI](https://img.shields.io/pypi/v/agent-invariant-eval.svg)](https://pypi.org/project/agent-invariant-eval/)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/downloads/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24645030.svg)](https://doi.org/10.5281/zenodo.24645030)
 
 Deterministic, fail-closed governance and evaluation for multi-agent workflows. **No LLM judge in the loop.**
 
