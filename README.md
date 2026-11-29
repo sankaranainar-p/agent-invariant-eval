@@ -36,8 +36,9 @@ It does three jobs:
 ## Install
 
 ```bash
-pip install agent-invariant-eval         # core library
-pip install "agent-invariant-eval[all]"  # core + CLI + OTLP exporter
+pip install agent-invariant-eval               # core library
+pip install "agent-invariant-eval[all]"        # core + CLI + OTLP exporter
+pip install "agent-invariant-eval[langgraph]"  # core + LangGraph for the LangGraph example
 ```
 
 To run the test suite and bundled example from source:
@@ -50,8 +51,9 @@ pytest
 python examples/payment_dispute_agent/run_eval.py
 ```
 
-Core dependencies are `pydantic`, `opentelemetry-api`, and `opentelemetry-sdk`. The CLI (`typer`)
-and OTLP exporter (`opentelemetry-exporter-otlp-proto-http`) are optional extras (`[cli]`, `[otlp]`).
+Core dependencies are `pydantic`, `opentelemetry-api`, and `opentelemetry-sdk`. The CLI (`typer`),
+OTLP exporter (`opentelemetry-exporter-otlp-proto-http`), and LangGraph (`langgraph`) are optional
+extras (`[cli]`, `[otlp]`, `[langgraph]`).
 
 Requires Python 3.11 or newer.
 

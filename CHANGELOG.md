@@ -2,20 +2,41 @@
 
 ## Unreleased
 
-* `no_pii`: added `context_keywords` and `context_mode` (`"extend"` or `"replace"`) to
-  `find_pii()`, `mask_pii()` and `NoPII` for custom SSN, routing number and Aadhaar/VID context
-  keywords, matched case-insensitively with Unicode letter boundaries. Defaults are unchanged.
-* Added tested LangGraph example (`examples/langgraph_agent/graph.py`), optional `[langgraph]`
-  extra, integration tests (`tests/test_langgraph.py`), and a dedicated `langgraph` CI job.
+## 0.4.0 (2026-11-29)
+
+### Added
+
 * `no_pii`: added Aadhaar (12-digit, first digit 2-9) and Virtual ID (`aadhaar_vid`, 16-digit)
   detection using the Verhoeff checksum (`verhoeff_valid`), with context gating
   (`require_aadhaar_context=True` by default for `aadhaar`, `aadhar`, `uidai`, `virtual id`,
   `vid`) and opt-in PDF/OCR line-wrap support (`allow_line_breaks=False`).
+* `no_pii`: added `context_keywords` and `context_mode` (`"extend"` or `"replace"`) to
+  `find_pii()`, `mask_pii()` and `NoPII` for custom SSN, routing number and Aadhaar/VID context
+  keywords, matched case-insensitively with Unicode letter boundaries. Defaults are unchanged
+  (#8, thanks @Aadithya-kl).
+* Added tested LangGraph example (`examples/langgraph_agent/graph.py`), optional `[langgraph]`
+  extra (`langgraph>=0.2`), integration tests (`tests/test_langgraph.py`), and a dedicated
+  `langgraph` CI job.
+
+### Fixed
+
 * `pci_compliant`: catch card numbers immediately following a non-numeric period (such as
   `Paid.4111...`) while continuing to ignore decimal numbers (`0.4111...`).
+
+### Security
+
 * Pinned all GitHub Actions in `ci.yml` and `release.yml` to commit SHAs.
 * Scoped `release.yml` write permissions (`contents: write`, `id-token: write`) to the
   `build-and-publish` job only, with top-level `permissions: {}`.
+
+### Behavior changes
+
+* `no_pii` now reports two new finding kinds: `"aadhaar"` and `"aadhaar_vid"`. With the default
+  context gate (`require_aadhaar_context=True`) this only fires when an Aadhaar/VID keyword
+  appears within 40 characters before a Verhoeff-valid number, but runs that passed on 0.3.x can
+  now be blocked. To opt out of Aadhaar and VID detection while keeping all other `no_pii` checks
+  active, pass `assert_no_pii(context_keywords={"aadhaar": []}, context_mode="replace")` (with
+  the default `require_aadhaar_context=True`).
 
 ## 0.3.2
 

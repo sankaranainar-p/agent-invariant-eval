@@ -651,6 +651,20 @@ def test_custom_context_keywords_extend_by_default_and_replace_on_request():
     assert invariant.evaluate(Trajectory(spans=[tool_span("ssn 123456789")])).passed is True
 
 
+def test_aadhaar_and_vid_opt_out_via_empty_replace_list():
+    aadhaar = _with_verhoeff("23456789012")
+    vid = _with_verhoeff("345678901234567")
+    text = f"Aadhaar {aadhaar}, Virtual ID {vid}"
+    assert [f.kind for f in find_pii(text)] == ["aadhaar", "aadhaar_vid"]
+
+    opt_out = assert_no_pii(context_keywords={"aadhaar": []}, context_mode="replace")
+    assert opt_out.evaluate(Trajectory(spans=[tool_span(text)])).passed is True
+    # Other PII detectors remain active when Aadhaar/VID is opted out.
+    assert opt_out.evaluate(Trajectory(spans=[tool_span("mail jane.doe@example.com")])).passed is (
+        False
+    )
+
+
 def test_non_latin_custom_context_keywords_match_with_unicode_boundaries():
     aadhaar = _with_verhoeff("67890123456")
     keywords = {"aadhaar": ["आधार संख्या"], "ssn": ["СНИЛС"]}

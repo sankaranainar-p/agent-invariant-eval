@@ -67,11 +67,11 @@ def ledger_lookup_node(state: DisputeState) -> DisputeState:
             record = LEDGER[tx_id]
             call.set_output(record)
         step.set_output({"found": True})
-    return {"record": record, "loops": state.get("loops", 0) + 1}
+    return {"record": record, "loops": (state.get("loops") or 0) + 1}
 
 
 def _route_after_ledger(state: DisputeState) -> Literal["triage", "resolution"]:
-    if state.get("fault") == "routing_loop" and state.get("loops", 0) < 5:
+    if state.get("fault") == "routing_loop" and (state.get("loops") or 0) < 5:
         return "triage"
     return "resolution"
 
