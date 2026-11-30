@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+* Added Zenodo concept DOI badge (`10.5281/zenodo.24645029`) and Citing section to `README.md`,
+  and updated `CITATION.cff` to use the concept DOI.
+* Added Python 3.14 to the CI test matrix and package classifiers.
 * `no_pii`: added the `PiiDetector` protocol, `extra_detectors` and `disable` parameters on
   `find_pii()`, `mask_pii()` and `NoPII`, plus exported `Finding`, `BUILTIN_PII_KINDS`,
   `compile_context_pattern()` and `has_context_keyword()` for custom context-gated detectors.

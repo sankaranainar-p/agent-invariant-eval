@@ -2,9 +2,9 @@
 
 [![CI](https://github.com/sankaranainar-p/agent-invariant-eval/actions/workflows/ci.yml/badge.svg)](https://github.com/sankaranainar-p/agent-invariant-eval/actions/workflows/ci.yml)
 [![PyPI](https://img.shields.io/pypi/v/agent-invariant-eval.svg)](https://pypi.org/project/agent-invariant-eval/)
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24645029.svg)](https://doi.org/10.5281/zenodo.24645029)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/downloads/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
-[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24645030.svg)](https://doi.org/10.5281/zenodo.24645030)
 
 Deterministic, fail-closed governance and evaluation for multi-agent workflows. **No LLM judge in the loop.**
 
@@ -578,6 +578,11 @@ agent-invariant-eval/
     ├── test_frontier.py
     └── test_runtime.py
 ```
+
+## Citing
+
+If you use `agent-invariant-eval` in research, please cite it via the "Cite this repository"
+button or DOI [10.5281/zenodo.24645029](https://doi.org/10.5281/zenodo.24645029).
 
 ## Disclaimer
 
