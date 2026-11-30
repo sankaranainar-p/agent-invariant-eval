@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+* `no_pii`: added the `PiiDetector` protocol, `extra_detectors` and `disable` parameters on
+  `find_pii()`, `mask_pii()` and `NoPII`, plus exported `Finding`, `BUILTIN_PII_KINDS`,
+  `compile_context_pattern()` and `has_context_keyword()` for custom context-gated detectors.
+  Custom detectors fail closed on exceptions or unmasked evidence; unknown kinds in `disable`
+  raise `ValueError`.
+
 ## 0.4.0 (2026-11-29)
 
 ### Added

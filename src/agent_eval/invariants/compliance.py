@@ -15,7 +15,7 @@ from collections import Counter
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
-from typing import Any, ClassVar, Literal
+from typing import Any, ClassVar, Literal, Protocol, runtime_checkable
 
 from pydantic import BaseModel
 
@@ -136,6 +136,30 @@ class Finding:
     start: int
     end: int
     masked: str
+
+
+@runtime_checkable
+class PiiDetector(Protocol):
+    """Protocol for custom deterministic PII detectors."""
+
+    kind: str
+
+    def find(self, text: str) -> Iterable[Finding]:
+        """Return findings for ``text``. Each finding must carry masked evidence only."""
+        ...
+
+
+BUILTIN_PII_KINDS: frozenset[str] = frozenset(
+    {
+        "ssn",
+        "routing_number",
+        "aadhaar",
+        "aadhaar_vid",
+        "email",
+        "known_secret",
+        "high_entropy_secret",
+    }
+)
 
 
 _SSN_FORMATTED = re.compile(
@@ -283,6 +307,60 @@ def _context_patterns(
     return patterns
 
 
+def compile_context_pattern(keywords: Iterable[str]) -> re.Pattern[str]:
+    """Compile case-insensitive context keywords with Unicode letter boundaries.
+
+    Whitespace inside a keyword also matches ``_``, so ``"member id"`` matches
+    both ``"member id"`` and ``"member_id"``. An empty list compiles to a
+    pattern that never matches.
+    """
+    if isinstance(keywords, str):
+        keywords = (keywords,)
+    custom = "|".join(_custom_keyword_pattern(k) for k in keywords)
+    if not custom:
+        return re.compile(r"(?!)")
+    return re.compile(rf"(?<!{_UNICODE_LETTER})(?:{custom})(?!{_UNICODE_LETTER})", re.IGNORECASE)
+
+
+def has_context_keyword(
+    text: str,
+    start: int,
+    pattern: re.Pattern[str],
+    *,
+    window: int = 40,
+) -> bool:
+    """Return True when ``pattern`` matches within ``window`` characters before ``start``."""
+    return pattern.search(text[max(0, start - window) : start]) is not None
+
+
+def _validate_disabled(disable: Iterable[str]) -> frozenset[str]:
+    disabled = frozenset(disable)
+    unknown = sorted(disabled - BUILTIN_PII_KINDS)
+    if unknown:
+        known = ", ".join(sorted(BUILTIN_PII_KINDS))
+        raise ValueError(
+            f"unknown PII detector kind(s) in disable: {', '.join(unknown)}; "
+            f"expected a subset of: {known}"
+        )
+    return disabled
+
+
+def _validate_extra_finding(text: str, detector: PiiDetector, finding: Any) -> Finding:
+    if not isinstance(finding, Finding):
+        raise TypeError(
+            f"detector {detector.kind!r} returned {type(finding).__name__}, expected Finding"
+        )
+    if not (0 <= finding.start < finding.end <= len(text)):
+        raise ValueError(
+            f"detector {detector.kind!r} returned invalid span [{finding.start}, {finding.end})"
+        )
+    raw = text[finding.start : finding.end]
+    stripped = re.sub(r"[\s-]+", "", raw)
+    if raw in finding.masked or (len(stripped) >= 6 and stripped in finding.masked):
+        raise ValueError(f"detector {detector.kind!r} returned unmasked evidence; failing closed")
+    return finding
+
+
 def _mask_email(value: str) -> str:
     local, _, domain = value.partition("@")
     return f"{local[:1]}***@{domain}"
@@ -299,8 +377,10 @@ def find_pii(
     allowed_domains: Iterable[str] = (),
     context_keywords: Mapping[str, Iterable[str]] | None = None,
     context_mode: ContextMode = "extend",
+    extra_detectors: Iterable[PiiDetector] = (),
+    disable: Iterable[str] = (),
 ) -> list[Finding]:
-    """Find SSNs, ABA routing numbers, Aadhaar/VID, emails, and secrets.
+    """Find SSNs, ABA routing numbers, Aadhaar/VID, emails, secrets and custom PII.
 
     Bare nine digit routing numbers and 12/16 digit Aadhaar/VID numbers require
     both a valid checksum (ABA 3-7-1 or Verhoeff) and a nearby context keyword
@@ -317,82 +397,110 @@ def find_pii(
     for that kind; with ``"replace"`` they replace it. Custom keywords match
     case-insensitively with Unicode letter boundaries, and whitespace inside a
     keyword also matches ``_``.
+
+    ``extra_detectors`` runs custom :class:`PiiDetector` implementations. Any
+    finding whose ``masked`` text still contains the matched raw value is
+    rejected with ``ValueError``. ``disable`` turns off one or more built-in
+    kinds (unknown kinds raise ``ValueError``).
     """
     findings: list[Finding] = []
     allowed = frozenset(d.lower().lstrip("@") for d in allowed_domains)
     contexts = _context_patterns(context_keywords, context_mode)
+    disabled = _validate_disabled(disable)
 
-    for match in _SSN_FORMATTED.finditer(text):
-        findings.append(Finding("ssn", match.start(), match.end(), f"***-**-{match.group()[-4:]}"))
-
-    for match in _NINE_DIGITS.finditer(text):
-        digits = match.group()
-        context = text[max(0, match.start() - 40) : match.start()]
-        if contexts["ssn"].search(context):
-            findings.append(Finding("ssn", match.start(), match.end(), f"*****{digits[-4:]}"))
-        elif aba_checksum_valid(digits) and (
-            not require_routing_context or contexts["routing_number"].search(context)
-        ):
+    if "ssn" not in disabled:
+        for match in _SSN_FORMATTED.finditer(text):
             findings.append(
-                Finding("routing_number", match.start(), match.end(), f"*****{digits[-4:]}")
+                Finding("ssn", match.start(), match.end(), f"***-**-{match.group()[-4:]}")
             )
 
-    aadhaar_re = _AADHAAR_CANDIDATE_MULTILINE if allow_line_breaks else _AADHAAR_CANDIDATE
-    for match in aadhaar_re.finditer(text):
-        raw = match.group()
-        digits = re.sub(r"\D", "", raw)
-        if len(set(digits)) <= 1 or not verhoeff_valid(digits):
-            continue
-        context = text[max(0, match.start() - 40) : match.start()]
-        if require_aadhaar_context and not contexts["aadhaar"].search(context):
-            continue
-        if match.group("vid") is not None:
-            findings.append(
-                Finding("aadhaar_vid", match.start(), match.end(), f"************{digits[-4:]}")
-            )
-        else:
-            findings.append(
-                Finding("aadhaar", match.start(), match.end(), f"********{digits[-4:]}")
-            )
+    if "ssn" not in disabled or "routing_number" not in disabled:
+        for match in _NINE_DIGITS.finditer(text):
+            digits = match.group()
+            context = text[max(0, match.start() - 40) : match.start()]
+            if "ssn" not in disabled and contexts["ssn"].search(context):
+                findings.append(
+                    Finding("ssn", match.start(), match.end(), f"*****{digits[-4:]}")
+                )
+            elif (
+                "routing_number" not in disabled
+                and aba_checksum_valid(digits)
+                and (not require_routing_context or contexts["routing_number"].search(context))
+            ):
+                findings.append(
+                    Finding("routing_number", match.start(), match.end(), f"*****{digits[-4:]}")
+                )
 
-    for match in _EMAIL.finditer(text):
-        email = match.group()
-        _, _, domain = email.partition("@")
-        lower_domain = domain.lower()
-        if lower_domain in allowed or any(lower_domain.endswith("." + a) for a in allowed):
-            continue
-        findings.append(Finding("email", match.start(), match.end(), _mask_email(email)))
+    if "aadhaar" not in disabled or "aadhaar_vid" not in disabled:
+        aadhaar_re = _AADHAAR_CANDIDATE_MULTILINE if allow_line_breaks else _AADHAAR_CANDIDATE
+        for match in aadhaar_re.finditer(text):
+            raw = match.group()
+            digits = re.sub(r"\D", "", raw)
+            if len(set(digits)) <= 1 or not verhoeff_valid(digits):
+                continue
+            context = text[max(0, match.start() - 40) : match.start()]
+            if require_aadhaar_context and not contexts["aadhaar"].search(context):
+                continue
+            if match.group("vid") is not None:
+                if "aadhaar_vid" not in disabled:
+                    findings.append(
+                        Finding(
+                            "aadhaar_vid",
+                            match.start(),
+                            match.end(),
+                            f"************{digits[-4:]}",
+                        )
+                    )
+            elif "aadhaar" not in disabled:
+                findings.append(
+                    Finding("aadhaar", match.start(), match.end(), f"********{digits[-4:]}")
+                )
+
+    if "email" not in disabled:
+        for match in _EMAIL.finditer(text):
+            email = match.group()
+            _, _, domain = email.partition("@")
+            lower_domain = domain.lower()
+            if lower_domain in allowed or any(lower_domain.endswith("." + a) for a in allowed):
+                continue
+            findings.append(Finding("email", match.start(), match.end(), _mask_email(email)))
 
     if detect_secrets:
         known_spans: list[tuple[int, int]] = []
-        for match in _KNOWN_SECRET.finditer(text):
-            token = match.group()
-            known_spans.append((match.start(), match.end()))
-            findings.append(
-                Finding(
-                    "known_secret",
-                    match.start(),
-                    match.end(),
-                    f"{token[:4]}***[{len(token)} chars]",
-                )
-            )
-        for match in _SECRET_TOKEN.finditer(text):
-            if any(match.start() < end and match.end() > start for start, end in known_spans):
-                continue
-            token = match.group()
-            if _HEX_LIKE.match(token):
-                continue  # UUIDs, trace ids, hashes
-            if not (any(c.isdigit() for c in token) and any(c.isalpha() for c in token)):
-                continue
-            if shannon_entropy(token) >= entropy_threshold:
+        if "known_secret" not in disabled:
+            for match in _KNOWN_SECRET.finditer(text):
+                token = match.group()
+                known_spans.append((match.start(), match.end()))
                 findings.append(
                     Finding(
-                        "high_entropy_secret",
+                        "known_secret",
                         match.start(),
                         match.end(),
                         f"{token[:4]}***[{len(token)} chars]",
                     )
                 )
+        if "high_entropy_secret" not in disabled:
+            for match in _SECRET_TOKEN.finditer(text):
+                if any(match.start() < end and match.end() > start for start, end in known_spans):
+                    continue
+                token = match.group()
+                if _HEX_LIKE.match(token):
+                    continue  # UUIDs, trace ids, hashes
+                if not (any(c.isdigit() for c in token) and any(c.isalpha() for c in token)):
+                    continue
+                if shannon_entropy(token) >= entropy_threshold:
+                    findings.append(
+                        Finding(
+                            "high_entropy_secret",
+                            match.start(),
+                            match.end(),
+                            f"{token[:4]}***[{len(token)} chars]",
+                        )
+                    )
+
+    for detector in extra_detectors:
+        for finding in detector.find(text):
+            findings.append(_validate_extra_finding(text, detector, finding))
 
     return sorted(findings, key=lambda f: (f.start, f.end))
 
@@ -419,6 +527,8 @@ def mask_pii(
     allowed_domains: Iterable[str] = (),
     context_keywords: Mapping[str, Iterable[str]] | None = None,
     context_mode: ContextMode = "extend",
+    extra_detectors: Iterable[PiiDetector] = (),
+    disable: Iterable[str] = (),
 ) -> str:
     """Return ``text`` with every PII finding replaced by its masked form."""
     return _apply_masks(
@@ -433,12 +543,14 @@ def mask_pii(
             allowed_domains=allowed_domains,
             context_keywords=context_keywords,
             context_mode=context_mode,
+            extra_detectors=extra_detectors,
+            disable=disable,
         ),
     )
 
 
 class NoPII(BaseInvariant):
-    """No SSNs, routing numbers, Aadhaar/VID, emails or secrets in payloads."""
+    """No SSNs, routing numbers, Aadhaar/VID, emails, secrets or custom PII in payloads."""
 
     name: ClassVar[str] = "no_pii"
 
@@ -455,6 +567,8 @@ class NoPII(BaseInvariant):
         ignore_keys: Iterable[str] = (),
         context_keywords: Mapping[str, Iterable[str]] | None = None,
         context_mode: ContextMode = "extend",
+        extra_detectors: Iterable[PiiDetector] = (),
+        disable: Iterable[str] = (),
         severity: Severity = Severity.BLOCK,
     ) -> None:
         super().__init__(severity=severity)
@@ -475,6 +589,8 @@ class NoPII(BaseInvariant):
             }
         )
         self.context_mode: ContextMode = context_mode
+        self.extra_detectors: tuple[PiiDetector, ...] = tuple(extra_detectors)
+        self.disable: frozenset[str] = _validate_disabled(disable)
         _context_patterns(self.context_keywords, context_mode)  # validate early
 
     def check(self, trajectory: Trajectory, stage: Stage) -> AssertionResult:
@@ -502,6 +618,8 @@ class NoPII(BaseInvariant):
                 allowed_domains=self.allowed_domains,
                 context_keywords=self.context_keywords,
                 context_mode=self.context_mode,
+                extra_detectors=self.extra_detectors,
+                disable=self.disable,
             ):
                 evidence.append(f"{finding.kind} in {location}: {finding.masked}")
                 if span_id:

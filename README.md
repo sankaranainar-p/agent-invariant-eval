@@ -288,6 +288,37 @@ registry.register(RefundCap())
 `check` must be a pure function of the trajectory. It runs on partial trajectories at the
 input and span stages, so it has to tolerate missing spans and a missing output.
 
+### Writing a custom detector
+
+Plug organization- or country-specific identifiers into `no_pii` without forking by implementing
+the `PiiDetector` protocol (and optionally reusing `compile_context_pattern` and
+`has_context_keyword`). Use `disable` to turn off built-in kinds:
+
+```python
+import re
+from agent_eval.invariants import (
+    Finding, assert_no_pii, compile_context_pattern, has_context_keyword,
+)
+
+class MemberIdDetector:
+    kind = "member_id"
+    _pat = re.compile(r"\bMEM-\d{8}\b")
+    _ctx = compile_context_pattern(["member", "member id"])
+
+    def find(self, text: str):
+        for m in self._pat.finditer(text):
+            if has_context_keyword(text, m.start(), self._ctx):
+                yield Finding(self.kind, m.start(), m.end(), f"MEM-****{m.group()[-4:]}")
+
+invariant = assert_no_pii(
+    extra_detectors=[MemberIdDetector()],
+    disable={"aadhaar", "aadhaar_vid"},
+)
+```
+
+Findings must return masked evidence only (returning the raw matched text fails closed). Any
+exception raised by a custom detector is also recorded as a blocking failure.
+
 ## Framework integration
 
 The session has no framework dependency. Use the context managers where you own the loop, or

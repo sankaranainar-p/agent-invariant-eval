@@ -9,13 +9,17 @@ import pytest
 from agent_eval import InvariantViolation, Span, SpanKind, Stage, Trajectory
 from agent_eval.invariants import (
     BaseInvariant,
+    Finding,
     InvariantRegistry,
+    PiiDetector,
     assert_no_pii,
     assert_numeric_grounding,
     assert_pci_compliant,
+    compile_context_pattern,
     extract_monetary_figures,
     find_pci,
     find_pii,
+    has_context_keyword,
     luhn_valid,
     mask_pci,
     mask_pii,
@@ -692,3 +696,107 @@ def test_invalid_context_keywords_rejected(kwargs):
         find_pii("ssn 123456789", **kwargs)
     with pytest.raises(ValueError):
         assert_no_pii(**kwargs)
+
+
+# ---- Custom PiiDetector protocol and disable -----------------------------------
+
+
+class _SyntheticChecksumDetector:
+    """Synthetic 8-digit ID (last digit = sum of first 7 mod 10) with context gate."""
+
+    kind = "member_id"
+
+    def __init__(self, keywords=("member", "member id")) -> None:
+        import re
+
+        self._pat = re.compile(r"(?<!\d)\d{8}(?!\d)")
+        self._ctx = compile_context_pattern(keywords)
+
+    def find(self, text: str):
+        for match in self._pat.finditer(text):
+            raw = match.group()
+            if sum(int(c) for c in raw[:7]) % 10 != int(raw[7]):
+                continue
+            if has_context_keyword(text, match.start(), self._ctx):
+                yield Finding(self.kind, match.start(), match.end(), f"****{raw[-4:]}")
+
+
+def test_custom_pii_detector_finds_masks_and_reports_span_ids():
+    detector = _SyntheticChecksumDetector()
+    assert isinstance(detector, PiiDetector)
+    valid_id = "12345678"  # sum(1..7)=28 -> 28 % 10 == 8
+    bad_id = "12345679"
+
+    assert find_pii(f"order {valid_id}", extra_detectors=[detector]) == []
+    assert find_pii(f"member_id {bad_id}", extra_detectors=[detector]) == []
+
+    text = f"member_id: {valid_id}"
+    findings = find_pii(text, extra_detectors=[detector])
+    assert [(f.kind, f.masked) for f in findings] == [("member_id", "****5678")]
+    assert mask_pii(text, extra_detectors=[detector]) == "member_id: ****5678"
+
+    span = tool_span({"member_id": valid_id})
+    res = assert_no_pii(extra_detectors=[detector]).evaluate(Trajectory(spans=[span]))
+    assert res.passed is False
+    assert res.span_ids == [span.span_id]
+    assert res.evidence == [f"member_id in {span.name} output: ****5678"]
+    assert valid_id not in " ".join(res.evidence)
+
+
+def test_disable_builtin_pii_kinds_and_reject_unknown():
+    aadhaar = _with_verhoeff("23456789012")
+    vid = _with_verhoeff("345678901234567")
+    text = f"Aadhaar {aadhaar}, Virtual ID {vid}, mail jane.doe@example.com, SSN 123-45-6789"
+
+    findings = find_pii(text, disable={"aadhaar", "aadhaar_vid"})
+    assert [f.kind for f in findings] == ["email", "ssn"]
+    assert aadhaar in mask_pii(text, disable={"aadhaar", "aadhaar_vid"})
+
+    # Disabling only aadhaar leaves aadhaar_vid active.
+    vid_only = find_pii(f"Aadhaar {aadhaar}, Virtual ID {vid}", disable={"aadhaar"})
+    assert [f.kind for f in vid_only] == ["aadhaar_vid"]
+
+    traj = Trajectory(spans=[tool_span(f"Aadhaar {aadhaar}, Virtual ID {vid}")])
+    assert assert_no_pii(disable={"aadhaar", "aadhaar_vid"}).evaluate(traj).passed is True
+
+    with pytest.raises(ValueError, match="unknown PII detector kind"):
+        find_pii("hello", disable={"not_a_kind"})
+    with pytest.raises(ValueError, match="unknown PII detector kind"):
+        assert_no_pii(disable={"not_a_kind"})
+
+
+def test_custom_detector_rejects_unmasked_evidence_and_fails_closed():
+    class _LeakyDetector:
+        kind = "leaky"
+
+        def find(self, text: str):
+            idx = text.find("SECRET-99")
+            if idx >= 0:
+                yield Finding(self.kind, idx, idx + 9, "SECRET-99")
+
+    class _CrashingDetector:
+        kind = "crasher"
+
+        def find(self, text: str):
+            raise RuntimeError("detector exploded")
+
+    with pytest.raises(ValueError, match="unmasked"):
+        find_pii("token SECRET-99 here", extra_detectors=[_LeakyDetector()])
+
+    leaky_res = assert_no_pii(extra_detectors=[_LeakyDetector()]).evaluate(
+        Trajectory(final_output="token SECRET-99 here")
+    )
+    assert leaky_res.passed is False
+    assert "SECRET-99" not in leaky_res.message
+    assert all("SECRET-99" not in item for item in leaky_res.evidence)
+
+    crash_res = assert_no_pii(extra_detectors=[_CrashingDetector()]).evaluate(
+        Trajectory(final_output="hello")
+    )
+    assert crash_res.passed is False
+    assert "failing closed" in crash_res.message
+
+
+def test_compile_context_pattern_empty_never_matches():
+    empty = compile_context_pattern([])
+    assert has_context_keyword("member 12345678", 7, empty) is False
