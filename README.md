@@ -317,7 +317,9 @@ invariant = assert_no_pii(
 ```
 
 Findings must return masked evidence only (returning the raw matched text fails closed). Any
-exception raised by a custom detector is also recorded as a blocking failure.
+exception raised by a custom detector is also recorded as a blocking failure. Disabling
+`"known_secret"` does not stop a known key from being reported, because it is then caught as
+`"high_entropy_secret"` (fail-closed by design). To silence both, disable both.
 
 ## Framework integration
 

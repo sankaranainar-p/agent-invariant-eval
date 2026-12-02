@@ -756,6 +756,13 @@ def test_disable_builtin_pii_kinds_and_reject_unknown():
     vid_only = find_pii(f"Aadhaar {aadhaar}, Virtual ID {vid}", disable={"aadhaar"})
     assert [f.kind for f in vid_only] == ["aadhaar_vid"]
 
+    # Disabling known_secret falls back to high_entropy_secret; disable both to silence.
+    key = "sk_live_" + "51NxYzAbCdEfGhIjKlMnOpQr"
+    assert [f.kind for f in find_pii(f"key={key}", disable={"known_secret"})] == [
+        "high_entropy_secret"
+    ]
+    assert find_pii(f"key={key}", disable={"known_secret", "high_entropy_secret"}) == []
+
     traj = Trajectory(spans=[tool_span(f"Aadhaar {aadhaar}, Virtual ID {vid}")])
     assert assert_no_pii(disable={"aadhaar", "aadhaar_vid"}).evaluate(traj).passed is True
 
