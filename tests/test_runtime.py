@@ -590,3 +590,113 @@ def test_cross_context_exit_does_not_clobber_outer_session():
         inner.__exit__(None, None, None)
         assert current_session() is outer
         outer.set_output("ok")
+
+
+# ---- Policy summary & hash -----------------------------------------------------
+
+
+def test_policy_hash_stable_across_runs_and_processes():
+    import os
+    import subprocess
+    import sys
+
+    reg = default_registry()
+    with EvaluationSession("r1", invariants=reg) as s1:
+        s1.set_output("ok")
+    with EvaluationSession("r2", invariants=reg) as s2:
+        s2.set_output("ok")
+
+    assert s1.report is not None and s2.report is not None
+    assert s1.report.policy is not None and s2.report.policy is not None
+    assert len(s1.report.policy.policy_hash) == 64
+    assert s1.report.policy.policy_hash == s2.report.policy.policy_hash
+
+    code = "from agent_eval import default_registry; print(default_registry().policy().policy_hash)"
+    env_a = {**os.environ, "PYTHONHASHSEED": "1"}
+    env_b = {**os.environ, "PYTHONHASHSEED": "999"}
+    hash_a = subprocess.check_output([sys.executable, "-c", code], text=True, env=env_a).strip()
+    hash_b = subprocess.check_output([sys.executable, "-c", code], text=True, env=env_b).strip()
+    assert hash_a == hash_b == s1.report.policy.policy_hash
+
+
+def test_policy_hash_changes_on_setting_or_order_change():
+    from agent_eval import InvariantRegistry, assert_no_pii, assert_pci_compliant
+
+    h_default = default_registry(max_hops=8).policy().policy_hash
+    h_changed = default_registry(max_hops=4).policy().policy_hash
+    assert h_default != h_changed
+
+    reg_ab = InvariantRegistry([assert_no_pii(), assert_pci_compliant()])
+    reg_ba = InvariantRegistry([assert_pci_compliant(), assert_no_pii()])
+    assert reg_ab.policy().policy_hash != reg_ba.policy().policy_hash
+    assert [i.name for i in reg_ab.policy().invariants] == ["no_pii", "pci_compliant"]
+
+
+def test_policy_hash_in_report_json_and_otel_root_span():
+    exporter = InMemorySpanExporter()
+    emitter = TelemetryEmitter(exporters=[exporter])
+    with EvaluationSession("audit", invariants=default_registry(), emitter=emitter) as session:
+        session.set_output("ok")
+
+    assert session.report is not None and session.report.policy is not None
+    expected = session.report.policy.policy_hash
+    dumped = json.loads(session.report.model_dump_json())
+    assert dumped["policy"]["policy_hash"] == expected
+    assert len(dumped["policy"]["invariants"]) == len(default_registry())
+
+    root = next(s for s in exporter.get_finished_spans() if s.name == "invoke_agent audit")
+    assert root.attributes["agent_eval.policy_hash"] == expected
+
+
+def test_policy_summary_redacts_keywords_secrets_and_pii_while_hashing_changes():
+    from agent_eval import (
+        AssertionResult,
+        BaseInvariant,
+        InvariantRegistry,
+        Trajectory,
+        assert_no_pii,
+        assert_no_swallowed_tool_failures,
+    )
+
+    class CustomRule(BaseInvariant):
+        name = "custom_rule"
+
+        def __init__(self, *, api_key: str, user_email: str, limit: int) -> None:
+            super().__init__()
+            self.api_key = api_key
+            self.user_email = user_email
+            self.limit = limit
+
+        def check(self, trajectory: Trajectory, stage: Stage) -> AssertionResult:
+            return self.ok(stage)
+
+    reg1 = InvariantRegistry(
+        [
+            assert_no_pii(context_keywords={"routing_number": ["kw_alpha", "kw_beta"]}),
+            assert_no_swallowed_tool_failures(acknowledgement_pattern=r"secret_ack_one"),
+            CustomRule(api_key="sk-live-secret-99999", user_email="jane.doe@example.com", limit=50),
+        ]
+    )
+    reg2 = InvariantRegistry(
+        [
+            assert_no_pii(context_keywords={"routing_number": ["kw_alpha", "kw_gamma"]}),
+            assert_no_swallowed_tool_failures(acknowledgement_pattern=r"secret_ack_one"),
+            CustomRule(api_key="sk-live-secret-99999", user_email="jane.doe@example.com", limit=50),
+        ]
+    )
+
+    with EvaluationSession("sec", invariants=reg1) as session:
+        session.set_output("ok")
+    assert session.report is not None and session.report.policy is not None
+    report_json = session.report.model_dump_json()
+
+    for forbidden in (
+        "kw_alpha",
+        "kw_beta",
+        "secret_ack_one",
+        "sk-live-secret-99999",
+        "jane.doe@example.com",
+    ):
+        assert forbidden not in report_json
+
+    assert reg1.policy().policy_hash != reg2.policy().policy_hash

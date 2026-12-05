@@ -601,6 +601,14 @@ class NoPII(BaseInvariant):
         self.disable: frozenset[str] = _validate_disabled(disable)
         _context_patterns(self.context_keywords, context_mode)  # validate early
 
+    def policy_settings(self) -> dict[str, Any]:
+        settings = super().policy_settings()
+        settings["extra_detectors"] = [
+            {"kind": d.kind, "type": f"{type(d).__module__}.{type(d).__qualname__}"}
+            for d in self.extra_detectors
+        ]
+        return settings
+
     def check(self, trajectory: Trajectory, stage: Stage) -> AssertionResult:
         return self._scan(
             stage, scoped_texts(trajectory, self.scopes, stage, ignore_keys=self.ignore_keys)

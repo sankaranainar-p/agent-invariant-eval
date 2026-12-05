@@ -291,6 +291,25 @@ class AssertionResult(BaseModel):
     metrics: dict[str, float] = Field(default_factory=dict)
 
 
+class InvariantPolicy(BaseModel):
+    """One invariant and its sanitized settings in a policy snapshot."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str
+    severity: Severity = Severity.BLOCK
+    settings: dict[str, Any] = Field(default_factory=dict)
+
+
+class PolicySummary(BaseModel):
+    """Ordered list of invariants that judged a run and its canonical SHA-256 hash."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    invariants: list[InvariantPolicy] = Field(default_factory=list)
+    policy_hash: str
+
+
 class EvalReport(BaseModel):
     """Verdict for one execution."""
 
@@ -304,6 +323,7 @@ class EvalReport(BaseModel):
     blocked_at: Stage | None = None
     results: list[AssertionResult] = Field(default_factory=list)
     metrics: dict[str, float] = Field(default_factory=dict)
+    policy: PolicySummary | None = None
 
     @property
     def violations(self) -> list[AssertionResult]:

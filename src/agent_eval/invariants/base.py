@@ -10,13 +10,88 @@ Fail closed means that anything other than a clean, explicit pass is a failure:
 
 from __future__ import annotations
 
+import hashlib
+import json
+import re
 from abc import ABC, abstractmethod
-from collections.abc import Iterable, Iterator
-from typing import ClassVar
+from collections.abc import Iterable, Iterator, Mapping
+from decimal import Decimal
+from enum import Enum
+from typing import Any, ClassVar
 
-from agent_eval.schemas import AssertionResult, EvalReport, Severity, Span, Stage, Trajectory
+from agent_eval.schemas import (
+    AssertionResult,
+    EvalReport,
+    InvariantPolicy,
+    PolicySummary,
+    Severity,
+    Span,
+    Stage,
+    Trajectory,
+)
 
 ALL_STAGES: frozenset[Stage] = frozenset(Stage)
+
+_SENSITIVE_KEY_RE = re.compile(
+    r"(?:secret|token|password|passwd|credential|api_?key|auth|"
+    r"keyword|pattern|regex|pii|ssn|email|phone|card|pan|cvv|aadhaar)",
+    re.IGNORECASE,
+)
+
+
+def _canonical_json(obj: Any) -> str:
+    return json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+
+
+def _canonical_value(value: Any) -> Any:
+    if value is None or isinstance(value, bool | int | float | str):
+        return value
+    if isinstance(value, Enum):
+        return value.value
+    if isinstance(value, Decimal):
+        return str(value)
+    if isinstance(value, bytes):
+        return {"bytes_sha256": hashlib.sha256(value).hexdigest()}
+    if isinstance(value, re.Pattern):
+        return {
+            "pattern_sha256": hashlib.sha256(value.pattern.encode("utf-8")).hexdigest(),
+            "flags": value.flags,
+        }
+    if isinstance(value, set | frozenset):
+        items = [_canonical_value(v) for v in value]
+        return sorted(items, key=_canonical_json)
+    if isinstance(value, list | tuple):
+        return [_canonical_value(v) for v in value]
+    if isinstance(value, Mapping):
+        return {
+            str(k): _canonical_value(v)
+            for k, v in sorted(value.items(), key=lambda kv: str(kv[0]))
+        }
+    if callable(value):
+        mod = getattr(value, "__module__", "")
+        qual = getattr(value, "__qualname__", type(value).__qualname__)
+        return f"{mod}.{qual}".lstrip(".")
+    return f"{type(value).__module__}.{type(value).__qualname__}"
+
+
+def _summarize_sensitive(value: Any) -> Any:
+    """Summarize secrets, keyword lists, or regex patterns without exposing raw values."""
+    if value is None or isinstance(value, bool | int | float):
+        return value
+    canonical = _canonical_value(value)
+    digest = hashlib.sha256(_canonical_json(canonical).encode("utf-8")).hexdigest()
+    summary: dict[str, Any] = {"summarized": True, "sha256": digest}
+    if isinstance(value, Mapping | list | tuple | set | frozenset):
+        summary["count"] = len(value)
+    return summary
+
+
+def build_policy(invariants: Iterable[BaseInvariant]) -> PolicySummary:
+    """Build an ordered policy snapshot and its canonical SHA-256 hash."""
+    entries = [invariant.policy_entry() for invariant in invariants]
+    canonical = _canonical_json([entry.model_dump(mode="json") for entry in entries])
+    policy_hash = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    return PolicySummary(invariants=entries, policy_hash=policy_hash)
 
 
 class InvariantViolation(Exception):
@@ -57,6 +132,27 @@ class BaseInvariant(ABC):
         :meth:`check`, so nothing is skipped in the final verdict.
         """
         return self.check(trajectory, stage)
+
+    def policy_settings(self) -> dict[str, Any]:
+        """Sanitized, JSON-canonical constructor settings for policy hashing."""
+        settings: dict[str, Any] = {}
+        for key in sorted(self.__dict__):
+            if key == "severity" or key.startswith("_"):
+                continue
+            value = self.__dict__[key]
+            if _SENSITIVE_KEY_RE.search(key):
+                settings[key] = _summarize_sensitive(value)
+            else:
+                settings[key] = _canonical_value(value)
+        return settings
+
+    def policy_entry(self) -> InvariantPolicy:
+        """Return this invariant's sanitized entry in a :class:`PolicySummary`."""
+        return InvariantPolicy(
+            name=self.name,
+            severity=self.severity,
+            settings=self.policy_settings(),
+        )
 
     # ---- helpers for subclasses -------------------------------------------------
 
@@ -145,6 +241,7 @@ class BaseInvariant(ABC):
                     blocked_at=stage,
                     results=[result],
                     metrics=trajectory.metrics(),
+                    policy=build_policy([self]),
                 )
             )
         return result
@@ -184,6 +281,10 @@ class InvariantRegistry:
 
     def names(self) -> list[str]:
         return list(self._invariants)
+
+    def policy(self) -> PolicySummary:
+        """Ordered policy snapshot of the registered invariants and its SHA-256 hash."""
+        return build_policy(self._invariants.values())
 
     def __iter__(self) -> Iterator[BaseInvariant]:
         return iter(self._invariants.values())
@@ -235,4 +336,5 @@ class InvariantRegistry:
             blocked_at=None if passed else stage,
             results=results,
             metrics=trajectory.metrics(),
+            policy=self.policy(),
         )

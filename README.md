@@ -546,7 +546,7 @@ Verdicts and metrics sit on the root span:
 
 | Item | Where | Attributes |
 |---|---|---|
-| Run verdict | root attributes | `agent_eval.verdict` (`pass` or `block`), `agent_eval.blocked_at`, `agent_eval.violations`, `agent_eval.violation_count` |
+| Run verdict | root attributes | `agent_eval.verdict` (`pass` or `block`), `agent_eval.blocked_at`, `agent_eval.violations`, `agent_eval.violation_count`, `agent_eval.policy_hash` |
 | Trajectory metrics | root attributes | `agent_eval.trajectory.latency_ms`, `.hops`, `.span_count`, `.tool_calls`, `.tool_errors`, `.total_tokens` |
 | One invariant result | root event `gen_ai.evaluation.result` | `gen_ai.evaluation.name`, `gen_ai.evaluation.score.value` (1.0 or 0.0), `gen_ai.evaluation.score.label` (`pass` or `fail`), `gen_ai.evaluation.explanation`, `agent_eval.severity`, `agent_eval.stage`, `agent_eval.evidence`, `agent_eval.metric.*` |
 
@@ -554,6 +554,14 @@ The `agent_eval.*` names are project specific because no convention covers them.
 conventions are still marked as in development upstream, so all names live as constants at the
 top of `telemetry/otel_exporter.py`. Check them against the semantic conventions version your
 backend expects.
+
+**Policy fingerprinting.** Every `EvalReport` includes a `policy` snapshot listing the
+registered invariants and their constructor settings in registration order, along with a
+deterministic SHA-256 `policy_hash` over its canonical JSON form. Registration order is part of
+the policy, so reordering invariants or changing any setting produces a new hash. Secrets,
+keyword lists and regex patterns are summarized by digest rather than dumped, keeping sensitive
+configuration out of reports and telemetry. The same hash is exported on the root span as
+`agent_eval.policy_hash` so past traces can be queried by the exact rule set that judged them.
 
 ### Exporters
 

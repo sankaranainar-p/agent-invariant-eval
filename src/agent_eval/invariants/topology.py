@@ -12,7 +12,7 @@ from collections import Counter
 from collections.abc import Hashable, Iterable, Mapping
 from typing import Any, ClassVar, TypeVar
 
-from agent_eval.invariants.base import BaseInvariant
+from agent_eval.invariants.base import BaseInvariant, _summarize_sensitive
 from agent_eval.invariants.compliance import flatten_text
 from agent_eval.schemas import (
     AssertionResult,
@@ -288,6 +288,11 @@ class NoSwallowedToolFailures(BaseInvariant):
         super().__init__(severity=severity)
         self.allow_acknowledgement = allow_acknowledgement
         self._ack = re.compile(acknowledgement_pattern, re.IGNORECASE)
+
+    def policy_settings(self) -> dict[str, Any]:
+        settings = super().policy_settings()
+        settings["acknowledgement_pattern"] = _summarize_sensitive(self._ack.pattern)
+        return settings
 
     def check(self, trajectory: Trajectory, stage: Stage) -> AssertionResult:
         tools = trajectory.tool_spans()

@@ -71,6 +71,7 @@ EVAL_EVIDENCE = "agent_eval.evidence"
 EVAL_SPAN_IDS = "agent_eval.span_ids"
 EVAL_SPAN_ID = "agent_eval.span_id"
 EVAL_TRACE_ID = "agent_eval.trace_id"
+EVAL_POLICY_HASH = "agent_eval.policy_hash"
 TRAJECTORY_PREFIX = "agent_eval.trajectory."
 METRIC_PREFIX = "agent_eval.metric."
 
@@ -285,6 +286,8 @@ class TelemetryEmitter:
             root.set_attribute(EVAL_VIOLATIONS, report.violated_names)
         if report.blocked_at is not None:
             root.set_attribute(EVAL_BLOCKED_AT, report.blocked_at.value)
+        if report.policy is not None:
+            root.set_attribute(EVAL_POLICY_HASH, report.policy.policy_hash)
         if not report.passed:
             root.set_status(Status(StatusCode.ERROR, "invariant violation"))
 

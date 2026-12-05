@@ -7,6 +7,10 @@
 * `numeric_grounding`: added opt-in `authoritative_fields` (dot-separated paths per tool,
   supporting nested objects and lists of records) and `strict=True` (unlisted tools ground
   nothing). Missing configured paths fail closed with the missing field in evidence.
+* Policy fingerprinting: `EvalReport.policy` (`PolicySummary`, `InvariantPolicy`) and
+  `InvariantRegistry.policy()` record the ordered invariants, sanitized constructor settings
+  (summarizing secrets, keyword lists and regex patterns), and a stable SHA-256 `policy_hash`,
+  exported on the root OpenTelemetry span as `agent_eval.policy_hash`.
 
 ### Documentation
 
