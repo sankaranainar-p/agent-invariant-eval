@@ -700,3 +700,26 @@ def test_policy_summary_redacts_keywords_secrets_and_pii_while_hashing_changes()
         assert forbidden not in report_json
 
     assert reg1.policy().policy_hash != reg2.policy().policy_hash
+
+
+def test_policy_cache_unchanged_after_eval_and_invalidated_on_register():
+    from agent_eval import InvariantRegistry, assert_no_pii, assert_pci_compliant
+
+    reg = InvariantRegistry([assert_no_pii()])
+    before = reg.policy()
+
+    with EvaluationSession("cache", invariants=reg) as session:
+        with session.tool("lookup") as call:
+            call.set_output({"ok": True})
+        session.set_output("all good")
+
+    after = reg.policy()
+    assert after is before
+    assert session.report is not None and session.report.policy is before
+    assert after.policy_hash == before.policy_hash
+
+    reg.register(assert_pci_compliant())
+    updated = reg.policy()
+    assert updated is not before
+    assert updated.policy_hash != before.policy_hash
+    assert [i.name for i in updated.invariants] == ["no_pii", "pci_compliant"]

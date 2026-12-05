@@ -403,7 +403,10 @@ grounding = assert_numeric_grounding(
 ```
 
 Quoting `order_total` when `refundable_amount` is authoritative fails with evidence naming the
-expected field. A configured path that is missing from a listed tool's output fails closed.
+expected field. A configured path that is missing from a listed tool's output fails closed when
+the final output contains at least one monetary figure (answers with no money pass).
+`strict=True` applies to tool outputs only: if `include_tool_inputs=True` is also set, every
+tool span's input still counts as a grounding source for both listed and unlisted tools.
 
 ## Framework integration
 

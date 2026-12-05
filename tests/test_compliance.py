@@ -905,10 +905,22 @@ def test_authoritative_fields_missing_path_fails_closed_and_invalid_config():
         authoritative_fields={"ledger.get_transaction": ["amounts.nonexistent"]},
     )
     span = tool_span({"amounts": {"refundable": 42.5}}, name="ledger.get_transaction")
-    res = invariant.evaluate(Trajectory(spans=[span], final_output="No money mentioned."))
-    assert res.passed is False
-    assert res.span_ids == [span.span_id]
-    assert res.evidence == [
+
+    no_money = invariant.evaluate(Trajectory(spans=[span], final_output="No money mentioned."))
+    assert no_money.passed is True
+
+    with_money = invariant.evaluate(Trajectory(spans=[span], final_output="Refund is $42.50."))
+    assert with_money.passed is False
+    assert with_money.span_ids == [span.span_id]
+    assert with_money.evidence == [
+        "missing authoritative field: ledger.get_transaction.amounts.nonexistent"
+    ]
+
+    with_unparseable = invariant.evaluate(
+        Trajectory(spans=[span], final_output="Refund is $1,23,45.")
+    )
+    assert with_unparseable.passed is False
+    assert with_unparseable.evidence == [
         "missing authoritative field: ledger.get_transaction.amounts.nonexistent"
     ]
 

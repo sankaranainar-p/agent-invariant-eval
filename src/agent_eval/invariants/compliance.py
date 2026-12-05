@@ -1015,8 +1015,12 @@ class NumericGrounding(BaseInvariant):
     Pass ``authoritative_fields`` (mapping ``tool_name`` to dot-separated field
     paths in that tool's output) to restrict grounding to specific fields.
     Unlisted tools keep default behavior unless ``strict=True``, where unlisted
-    tools ground nothing. A configured path missing from a tool's output fails
-    closed.
+    tools ground nothing from their outputs. ``strict=True`` applies to tool
+    outputs only: if ``include_tool_inputs=True`` is also set, every tool span's
+    input still counts as a grounding source for both listed and unlisted tools.
+    A configured path missing from a listed tool's output fails closed whenever
+    the final output contains at least one monetary figure (parsed or
+    unparseable).
     """
 
     name: ClassVar[str] = "numeric_grounding"
@@ -1047,6 +1051,12 @@ class NumericGrounding(BaseInvariant):
     def check(self, trajectory: Trajectory, stage: Stage) -> AssertionResult:
         if trajectory.final_output is None:
             return self.ok(stage, "no final output")
+
+        output_text = flatten_text(trajectory.final_output)
+        figures = extract_monetary_figures(output_text)
+        unparseable = list(dict.fromkeys(find_unparseable_money(output_text)))
+        if not figures and not unparseable:
+            return self.ok(stage, "no monetary figures in output", figures=0.0)
 
         sources: list[Any] = []
         missing_paths: list[str] = []
@@ -1082,9 +1092,6 @@ class NumericGrounding(BaseInvariant):
                 missing_fields=float(len(unique_missing)),
             )
 
-        output_text = flatten_text(trajectory.final_output)
-        figures = extract_monetary_figures(output_text)
-        unparseable = list(dict.fromkeys(find_unparseable_money(output_text)))
         if unparseable:
             # Fail closed: an amount that cannot be read cannot be verified.
             return self.fail(
@@ -1094,8 +1101,6 @@ class NumericGrounding(BaseInvariant):
                 figures=float(len(figures)),
                 unparseable=float(len(unparseable)),
             )
-        if not figures:
-            return self.ok(stage, "no monetary figures in output", figures=0.0)
 
         grounded: set[Decimal] = set()
         integers: set[int] = set()

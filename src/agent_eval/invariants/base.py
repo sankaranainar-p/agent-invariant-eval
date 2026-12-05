@@ -256,6 +256,7 @@ class InvariantRegistry:
 
     def __init__(self, invariants: Iterable[BaseInvariant] = ()) -> None:
         self._invariants: dict[str, BaseInvariant] = {}
+        self._policy_cache: PolicySummary | None = None
         for invariant in invariants:
             self.register(invariant)
 
@@ -270,6 +271,7 @@ class InvariantRegistry:
         if Stage.OUTPUT not in invariant.stages:
             raise ValueError(f"invariant {name!r} must run at the output stage")
         self._invariants[name] = invariant
+        self._policy_cache = None
         return self
 
     def get(self, name: str) -> BaseInvariant:
@@ -284,7 +286,9 @@ class InvariantRegistry:
 
     def policy(self) -> PolicySummary:
         """Ordered policy snapshot of the registered invariants and its SHA-256 hash."""
-        return build_policy(self._invariants.values())
+        if self._policy_cache is None:
+            self._policy_cache = build_policy(self._invariants.values())
+        return self._policy_cache
 
     def __iter__(self) -> Iterator[BaseInvariant]:
         return iter(self._invariants.values())
