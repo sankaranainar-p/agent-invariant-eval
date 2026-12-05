@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Documentation
+
+* Added "When checks run" stage timing table and "Using with an LLM judge" runnable example to
+  `README.md`.
+
 ## 0.5.0 (2026-12-02)
 
 ### Added

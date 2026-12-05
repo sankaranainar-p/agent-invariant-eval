@@ -144,6 +144,26 @@ assert_pci_compliant()("card ending 1111")            # passes
 Pass `enforce=False` to collect a report without raising. Use it to measure a workflow before
 turning enforcement on.
 
+## When checks run
+
+`EvaluationSession` evaluates registered invariants at four points in an execution so bad inputs,
+unsafe tool calls, runaway routing and ungrounded answers are stopped as early as possible.
+
+| Stage | When it fires | Which invariants run |
+|---|---|---|
+| Input (`Stage.INPUT`) | On `session.set_input()`, before any agent or tool code runs | `no_pii`, `pci_compliant` |
+| Pre-execution (`Stage.SPAN`) | When any span (`agent`, `tool`, `llm`) opens with `input` set, before the `with` body runs | `no_pii`, `pci_compliant`, `valid_span_dag`, `no_routing_loops`, `no_context_bloat`, `sla_bounds` |
+| Span (`Stage.SPAN`) | When a span exits, or immediately in `session.record_span()` | `no_pii`, `pci_compliant`, `valid_span_dag`, `no_routing_loops`, `no_context_bloat`, `sla_bounds` |
+| Output (`Stage.OUTPUT`) | On session exit or `session.finalize()`, before the final output is returned | All registered invariants (including `numeric_grounding` and `no_swallowed_tool_failures`) |
+
+* At a span boundary, content invariants (`no_pii`, `pci_compliant`) scan only the span that just
+  opened or closed (skipping an unchanged pre-checked `input` on close), while structural checks
+  inspect the accumulated trajectory. The output stage re-scans everything once for the final report.
+* `numeric_grounding` (and `no_swallowed_tool_failures`) run only at the output stage, because they
+  need every tool result and the final answer to compare against.
+* A blocking (`Severity.BLOCK`) failure at any stage raises `InvariantViolation` immediately when
+  `enforce=True`, so later steps never run.
+
 ## Architecture
 
 ```
@@ -287,6 +307,49 @@ registry.register(RefundCap())
 
 `check` must be a pure function of the trajectory. It runs on partial trajectories at the
 input and span stages, so it has to tolerate missing spans and a missing output.
+
+### Using with an LLM judge
+
+Use an LLM judge for subjective qualities (tone, helpfulness) and hard invariants for things that
+must never ship (PII, card numbers, invented amounts).
+
+```python
+from agent_eval import (
+    BaseInvariant, EvaluationSession, InvariantViolation, Severity, Stage, default_registry,
+)
+
+def stub_tone_judge(text: str) -> float:
+    return 0.9 if "thank you" in text.lower() else 0.4  # stand-in for an LLM judge call
+
+class ToneJudge(BaseInvariant):
+    name = "tone_judge"
+    stages = frozenset({Stage.OUTPUT})
+
+    def check(self, trajectory, stage):
+        score = stub_tone_judge(str(trajectory.final_output or ""))
+        if score < 0.7:
+            return self.fail(stage, f"low tone score {score:.2f}", score=score)
+        return self.ok(stage, f"tone score {score:.2f}", score=score)
+
+registry = default_registry().register(ToneJudge(severity=Severity.WARN))
+
+with EvaluationSession("dispute", invariants=registry) as session:
+    with session.tool("ledger.get_transaction") as call:
+        call.set_output({"amount": 42.50})
+    session.set_output("Refund of $42.50 issued.")          # blunt tone: warns, still passes
+print(session.report.summary())
+
+try:
+    with EvaluationSession("dispute", invariants=registry) as session:
+        with session.tool("ledger.get_transaction") as call:
+            call.set_output({"amount": 42.50})
+        session.set_output("Thank you! Refund of $425.00 issued.")  # invented amount: blocks
+except InvariantViolation as exc:
+    print(exc.report.summary())
+```
+
+Because the judge is registered as a `BaseInvariant`, its score, label and explanation appear in
+the same `EvalReport` and the same OpenTelemetry trace as every other invariant.
 
 ### Writing a custom detector
 
