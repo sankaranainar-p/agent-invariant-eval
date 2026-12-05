@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Added
+
+* `numeric_grounding`: added opt-in `authoritative_fields` (dot-separated paths per tool,
+  supporting nested objects and lists of records) and `strict=True` (unlisted tools ground
+  nothing). Missing configured paths fail closed with the missing field in evidence.
+
 ### Documentation
 
 * Added "When checks run" stage timing table and "Using with an LLM judge" runnable example to

@@ -20,7 +20,15 @@ from typing import Any, ClassVar, Literal, Protocol, runtime_checkable
 from pydantic import BaseModel
 
 from agent_eval.invariants.base import BaseInvariant
-from agent_eval.schemas import AssertionResult, Severity, Span, SpanKind, Stage, Trajectory
+from agent_eval.schemas import (
+    AssertionResult,
+    Severity,
+    Span,
+    SpanKind,
+    SpanStatus,
+    Stage,
+    Trajectory,
+)
 
 Scope = Literal["input", "output", "tool", "model"]
 ALL_SCOPES: frozenset[Scope] = frozenset({"input", "output", "tool", "model"})
@@ -948,6 +956,45 @@ def collect_numbers(payload: Any, *, from_strings: bool = True) -> tuple[set[Dec
     return values, integers
 
 
+def _extract_field_path(payload: Any, path: str) -> list[Any]:
+    """Extract all values at a dot-separated field path, traversing lists of records."""
+    current: list[Any] = [payload]
+    for seg in path.split("."):
+        nxt: list[Any] = []
+        stack = list(current)
+        while stack:
+            node = stack.pop(0)
+            if isinstance(node, BaseModel):
+                node = node.model_dump()
+            if isinstance(node, (list, tuple)):
+                stack = list(node) + stack
+            elif isinstance(node, Mapping) and seg in node:
+                nxt.append(node[seg])
+        current = nxt
+        if not current:
+            return []
+    return current
+
+
+def _validate_authoritative_fields(
+    authoritative_fields: Mapping[str, Iterable[str]] | None,
+) -> dict[str, tuple[str, ...]] | None:
+    if authoritative_fields is None:
+        return None
+    normalized: dict[str, tuple[str, ...]] = {}
+    for tool_name, raw_paths in authoritative_fields.items():
+        if not tool_name or not tool_name.strip():
+            raise ValueError("authoritative_fields tool name must not be empty")
+        paths = (raw_paths,) if isinstance(raw_paths, str) else tuple(raw_paths)
+        if not paths:
+            raise ValueError(f"authoritative_fields for {tool_name!r} must list at least one path")
+        for path in paths:
+            if not path or any(not seg.strip() for seg in path.split(".")):
+                raise ValueError(f"invalid field path {path!r} for tool {tool_name!r}")
+        normalized[tool_name] = paths
+    return normalized
+
+
 class NumericGrounding(BaseInvariant):
     """Every monetary figure in the final output must exist in a tool payload.
 
@@ -956,6 +1003,12 @@ class NumericGrounding(BaseInvariant):
     or a date in a tool string do not ground anything. Derived figures (sums, fees the
     model computed itself) are not grounded by design: have a tool compute
     them so they appear in a payload.
+
+    Pass ``authoritative_fields`` (mapping ``tool_name`` to dot-separated field
+    paths in that tool's output) to restrict grounding to specific fields.
+    Unlisted tools keep default behavior unless ``strict=True``, where unlisted
+    tools ground nothing. A configured path missing from a tool's output fails
+    closed.
     """
 
     name: ClassVar[str] = "numeric_grounding"
@@ -968,6 +1021,8 @@ class NumericGrounding(BaseInvariant):
         include_user_input: bool = False,
         allow_minor_units: bool = False,
         ground_from_strings: bool = True,
+        authoritative_fields: Mapping[str, Iterable[str]] | None = None,
+        strict: bool = False,
         severity: Severity = Severity.BLOCK,
     ) -> None:
         super().__init__(severity=severity)
@@ -978,10 +1033,47 @@ class NumericGrounding(BaseInvariant):
         self.include_tool_inputs = include_tool_inputs
         self.include_user_input = include_user_input
         self.allow_minor_units = allow_minor_units
+        self.authoritative_fields = _validate_authoritative_fields(authoritative_fields)
+        self.strict = strict
 
     def check(self, trajectory: Trajectory, stage: Stage) -> AssertionResult:
         if trajectory.final_output is None:
             return self.ok(stage, "no final output")
+
+        sources: list[Any] = []
+        missing_paths: list[str] = []
+        missing_span_ids: list[str] = []
+        expected_fields: list[str] = []
+
+        for span in trajectory.tool_spans():
+            tool_name = span.tool_name or ""
+            if self.authoritative_fields is not None and tool_name in self.authoritative_fields:
+                paths = self.authoritative_fields[tool_name]
+                for path in paths:
+                    expected_fields.append(f"{tool_name}.{path}")
+                if span.output is not None and span.status is not SpanStatus.ERROR:
+                    for path in paths:
+                        extracted = _extract_field_path(span.output, path)
+                        if not extracted:
+                            missing_paths.append(f"{tool_name}.{path}")
+                            missing_span_ids.append(span.span_id)
+                        else:
+                            sources.extend(extracted)
+            elif not self.strict:
+                sources.append(span.output)
+            if self.include_tool_inputs:
+                sources.append(span.input)
+
+        if missing_paths:
+            unique_missing = list(dict.fromkeys(missing_paths))
+            return self.fail(
+                stage,
+                f"{len(unique_missing)} authoritative field path(s) missing from tool output",
+                evidence=[f"missing authoritative field: {item}" for item in unique_missing],
+                span_ids=missing_span_ids,
+                missing_fields=float(len(unique_missing)),
+            )
+
         output_text = flatten_text(trajectory.final_output)
         figures = extract_monetary_figures(output_text)
         unparseable = list(dict.fromkeys(find_unparseable_money(output_text)))
@@ -999,11 +1091,6 @@ class NumericGrounding(BaseInvariant):
 
         grounded: set[Decimal] = set()
         integers: set[int] = set()
-        sources: list[Any] = []
-        for span in trajectory.tool_spans():
-            sources.append(span.output)
-            if self.include_tool_inputs:
-                sources.append(span.input)
         if self.include_user_input:
             sources.append(trajectory.input)
         for source in sources:
@@ -1023,10 +1110,14 @@ class NumericGrounding(BaseInvariant):
 
         if ungrounded:
             unique = list(dict.fromkeys(ungrounded))
+            evidence = [f"ungrounded figure: {item}" for item in unique]
+            if expected_fields:
+                unique_expected = ", ".join(dict.fromkeys(expected_fields))
+                evidence.append(f"authoritative fields: {unique_expected}")
             return self.fail(
                 stage,
                 f"{len(unique)} monetary figure(s) not found in tool payloads",
-                evidence=[f"ungrounded figure: {item}" for item in unique],
+                evidence=evidence,
                 figures=float(len(figures)),
                 ungrounded=float(len(unique)),
             )

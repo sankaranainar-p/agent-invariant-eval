@@ -384,6 +384,27 @@ exception raised by a custom detector is also recorded as a blocking failure. Di
 `"known_secret"` does not stop a known key from being reported, because it is then caught as
 `"high_entropy_secret"` (fail-closed by design). To silence both, disable both.
 
+### Field-aware grounding
+
+By default, `numeric_grounding` accepts any number anywhere in a tool's output. Pass
+`authoritative_fields` to restrict grounding to specific dot-separated paths per tool (traversing
+nested objects and lists of records):
+
+```python
+from agent_eval import assert_numeric_grounding
+
+grounding = assert_numeric_grounding(
+    authoritative_fields={
+        "ledger.get_transaction": ["refundable_amount"],
+        "dealer.get_vehicle": ["pricing.verified_price"],
+    },
+    strict=True,  # unlisted tools ground nothing (default False)
+)
+```
+
+Quoting `order_total` when `refundable_amount` is authoritative fails with evidence naming the
+expected field. A configured path that is missing from a listed tool's output fails closed.
+
 ## Framework integration
 
 The session has no framework dependency. Use the context managers where you own the loop, or

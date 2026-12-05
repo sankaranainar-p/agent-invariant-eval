@@ -807,3 +807,114 @@ def test_custom_detector_rejects_unmasked_evidence_and_fails_closed():
 def test_compile_context_pattern_empty_never_matches():
     empty = compile_context_pattern([])
     assert has_context_keyword("member 12345678", 7, empty) is False
+
+
+# ---- Field-aware numeric grounding ---------------------------------------------
+
+
+def test_authoritative_fields_rejects_wrong_field_and_accepts_right_field():
+    invariant = assert_numeric_grounding(
+        authoritative_fields={"ledger.get_transaction": ["refundable_amount"]},
+    )
+    payload = {"order_total": 100.00, "refundable_amount": 42.50}
+
+    wrong = Trajectory(
+        spans=[tool_span(payload, name="ledger.get_transaction")],
+        final_output="Your refund of $100.00 has been issued.",
+    )
+    res_wrong = invariant.evaluate(wrong)
+    assert res_wrong.passed is False
+    assert "ungrounded figure: $100.00" in res_wrong.evidence
+    assert any("ledger.get_transaction.refundable_amount" in item for item in res_wrong.evidence)
+
+    right = Trajectory(
+        spans=[tool_span(payload, name="ledger.get_transaction")],
+        final_output="Your refund of $42.50 has been issued.",
+    )
+    assert invariant.evaluate(right).passed is True
+
+
+def test_authoritative_fields_nested_paths_and_lists_of_records():
+    invariant = assert_numeric_grounding(
+        authoritative_fields={
+            "dealer.get_vehicle": ["pricing.verified_price"],
+            "ledger.list_items": ["items.amounts.refundable"],
+        },
+    )
+    vehicle = {
+        "pricing": {"list_price": 32000, "verified_price": 29500},
+    }
+    items = {
+        "items": [
+            {"amounts": {"total": 50, "refundable": 15.25}},
+            {"amounts": {"total": 80, "refundable": 24.75}},
+        ]
+    }
+    ok_traj = Trajectory(
+        spans=[
+            tool_span(vehicle, name="dealer.get_vehicle"),
+            tool_span(items, name="ledger.list_items"),
+        ],
+        final_output="Verified price is $29,500; refunds are $15.25 and $24.75.",
+    )
+    assert invariant.evaluate(ok_traj).passed is True
+
+    bad_traj = Trajectory(
+        spans=[
+            tool_span(vehicle, name="dealer.get_vehicle"),
+            tool_span(items, name="ledger.list_items"),
+        ],
+        final_output="Price is $32,000 and refund is $50.",
+    )
+    assert invariant.evaluate(bad_traj).passed is False
+
+    # Top-level list of records
+    top_list_inv = assert_numeric_grounding(
+        authoritative_fields={"ledger.batch": ["refundable_amount"]}
+    )
+    top_list_traj = Trajectory(
+        spans=[
+            tool_span(
+                [{"total": 99, "refundable_amount": 12.5}, {"total": 88, "refundable_amount": 7.5}],
+                name="ledger.batch",
+            )
+        ],
+        final_output="Refunds: $12.50 and $7.50.",
+    )
+    assert top_list_inv.evaluate(top_list_traj).passed is True
+
+
+def test_authoritative_fields_strict_mode():
+    unlisted = tool_span({"estimate": 75.0}, name="pricing.estimate")
+    listed = tool_span({"refundable_amount": 42.5}, name="ledger.get_transaction")
+
+    default_inv = assert_numeric_grounding(
+        authoritative_fields={"ledger.get_transaction": ["refundable_amount"]},
+    )
+    strict_inv = assert_numeric_grounding(
+        authoritative_fields={"ledger.get_transaction": ["refundable_amount"]},
+        strict=True,
+    )
+    traj = Trajectory(spans=[listed, unlisted], final_output="Estimate is $75.00.")
+    assert default_inv.evaluate(traj).passed is True
+    assert strict_inv.evaluate(traj).passed is False
+
+
+def test_authoritative_fields_missing_path_fails_closed_and_invalid_config():
+    invariant = assert_numeric_grounding(
+        authoritative_fields={"ledger.get_transaction": ["amounts.nonexistent"]},
+    )
+    span = tool_span({"amounts": {"refundable": 42.5}}, name="ledger.get_transaction")
+    res = invariant.evaluate(Trajectory(spans=[span], final_output="No money mentioned."))
+    assert res.passed is False
+    assert res.span_ids == [span.span_id]
+    assert res.evidence == [
+        "missing authoritative field: ledger.get_transaction.amounts.nonexistent"
+    ]
+
+    with pytest.raises(ValueError):
+        assert_numeric_grounding(authoritative_fields={"": ["a"]})
+    with pytest.raises(ValueError):
+        assert_numeric_grounding(authoritative_fields={"ledger": []})
+    with pytest.raises(ValueError):
+        assert_numeric_grounding(authoritative_fields={"ledger": ["amounts..bad"]})
