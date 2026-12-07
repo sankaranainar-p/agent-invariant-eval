@@ -2,6 +2,37 @@
 
 ## Unreleased
 
+## 0.6.1 (2026-12-07)
+
+### Security
+
+* Signed releases and build provenance: `.github/workflows/release.yml` now builds once, computes
+  `SHA256SUMS.txt`, signs `dist/*.whl` and `dist/*.tar.gz` with Sigstore (`*.sigstore.json`),
+  generates GitHub SLSA build provenance attestations (`actions/attest-build-provenance`), and
+  attaches all signatures and checksums to the GitHub release while keeping PyPI publishing gated
+  behind maintainer approval of the `pypi` environment.
+* Hash-pinned CI dependencies: added `requirements/ci.in`, `requirements/ci.txt`,
+  `requirements/ci-langgraph.in`, and `requirements/ci-langgraph.txt` with SHA-256 hashes for
+  Python 3.11 to 3.14; updated `ci.yml` and `release.yml` to install with
+  `pip install --require-hashes` followed by `pip install --no-deps -e .`, and configured
+  Dependabot to monitor both `/` and `/requirements`.
+
+### Testing
+
+* Added Hypothesis property-based tests (`tests/test_properties.py`) covering Luhn, Verhoeff,
+  ABA routing checksums, monetary round-trip parsing, PAN/SSN/Aadhaar masking safety, and
+  arbitrary-Unicode detector robustness, with a reproducible `ci` profile (`HYPOTHESIS_PROFILE=ci`).
+
+### Documentation
+
+* Added a "Verifying a release" section to `README.md` with `gh attestation verify` and
+  `sigstore verify github` commands.
+
+### Behavior changes
+
+* None. Library behavior is unchanged (verified by running the full test suite across Python 3.11
+  to 3.14).
+
 ## 0.6.0 (2026-12-07)
 
 ### Added
