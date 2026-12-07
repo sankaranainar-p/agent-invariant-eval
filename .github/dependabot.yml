@@ -11,7 +11,9 @@ updates:
           - "patch"
 
   - package-ecosystem: "pip"
-    directory: "/"
+    directories:
+      - "/"
+      - "/requirements"
     schedule:
       interval: "weekly"
     groups:

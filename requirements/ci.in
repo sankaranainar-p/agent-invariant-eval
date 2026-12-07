@@ -1,0 +1,17 @@
+# Core runtime + [all] optional extras
+pydantic>=2.6
+opentelemetry-api>=1.27
+opentelemetry-sdk>=1.27
+typer>=0.12
+opentelemetry-exporter-otlp-proto-http>=1.27
+
+# Build, test, lint, type-check, and audit tools
+hatchling>=1.24
+build>=1.2
+twine>=5.0
+pytest>=8.0
+pytest-cov>=5.0
+hypothesis>=6.100
+ruff>=0.6
+mypy>=1.11
+pip-audit>=2.7

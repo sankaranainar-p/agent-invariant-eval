@@ -29,13 +29,14 @@ jobs:
           version = tomllib.loads(pathlib.Path("pyproject.toml").read_text())["project"]["version"]
           assert tag == version, f"tag {tag!r} != pyproject.toml version {version!r}"
           '
-      - run: pip install -e ".[dev]"
+      - run: pip install --require-hashes -r requirements/ci.txt
+      - run: pip install --no-deps -e .
       - run: ruff check src tests examples
       - run: mypy src
       - run: pytest --cov=agent_eval --cov-fail-under=90
         env:
           HYPOTHESIS_PROFILE: ci
-      - run: python -m build
+      - run: python -m build --no-isolation
       - name: Compute SHA-256 checksums
         run: |
           (cd dist && sha256sum *.whl *.tar.gz > SHA256SUMS.txt)
