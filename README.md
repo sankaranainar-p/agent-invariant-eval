@@ -682,6 +682,30 @@ agent-invariant-eval/
 If you use `agent-invariant-eval` in research, please cite it via the "Cite this repository"
 button or DOI [10.5281/zenodo.24645029](https://doi.org/10.5281/zenodo.24645029).
 
+## Verifying a release
+
+Every release starting with `v0.6.1` attaches Sigstore signature bundles (`*.sigstore.json`),
+`SHA256SUMS.txt`, and GitHub SLSA build provenance attestations for the built wheel and source
+archive.
+
+To verify a downloaded wheel against its GitHub build provenance attestation:
+
+```bash
+gh attestation verify agent_invariant_eval-<version>-py3-none-any.whl \
+  --repo sankaranainar-p/agent-invariant-eval
+```
+
+To verify the wheel against the Sigstore bundle attached to the GitHub release:
+
+```bash
+pip install sigstore
+sigstore verify github \
+  --bundle agent_invariant_eval-<version>-py3-none-any.whl.sigstore.json \
+  --cert-identity "https://github.com/sankaranainar-p/agent-invariant-eval/.github/workflows/release.yml@refs/tags/v<version>" \
+  --repository sankaranainar-p/agent-invariant-eval \
+  agent_invariant_eval-<version>-py3-none-any.whl
+```
+
 ## Disclaimer
 
 This is a personal open-source project and is not affiliated with, sponsored by, or endorsed by
