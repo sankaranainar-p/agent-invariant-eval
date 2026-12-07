@@ -3,6 +3,11 @@
 Contributions are welcome! Please keep changes focused, deterministic (no LLM calls in core
 invariants), and covered by tests.
 
+All participants must follow our [Code of Conduct](CODE_OF_CONDUCT.md).
+
+Test data must be synthetic only (use checksum-valid generated values, never real identifiers or
+card numbers).
+
 ## Local setup
 
 ```bash
