@@ -16,8 +16,8 @@ authors:
 repository-code: "https://github.com/sankaranainar-p/agent-invariant-eval"
 license: MIT
 doi: 10.5281/zenodo.24645029
-version: "0.5.0"
-date-released: "2026-12-02"
+version: "0.6.0"
+date-released: "2026-12-07"
 keywords:
   - llm-agents
   - ai-governance

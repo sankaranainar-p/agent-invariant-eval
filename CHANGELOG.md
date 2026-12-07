@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.6.0 (2026-12-07)
+
 ### Added
 
 * `numeric_grounding`: added opt-in `authoritative_fields` (dot-separated paths per tool,
@@ -14,10 +16,34 @@
   (summarizing secrets, keyword lists and regex patterns), and a stable SHA-256 `policy_hash`,
   exported on the root OpenTelemetry span as `agent_eval.policy_hash`.
 
+### Fixed
+
+* `numeric_grounding`: field-aware grounding no longer blocks answers that contain no monetary
+  figures when a configured authoritative path is absent from a tool payload; `InvariantRegistry`
+  caches the computed policy snapshot across calls when no invariants are added.
+
 ### Documentation
 
-* Added "When checks run" stage timing table and "Using with an LLM judge" runnable example to
-  `README.md`.
+* Added "When checks run" stage timing table, "Using with an LLM judge" runnable example,
+  "Field-aware grounding" section, policy fingerprinting documentation, and OpenSSF Scorecard
+  badge to `README.md`.
+* Added Contributor Covenant v2.1 `CODE_OF_CONDUCT.md`, `.github/pull_request_template.md`,
+  and updated `CONTRIBUTING.md` with Code of Conduct and synthetic test data guidance.
+
+### Security
+
+* Added `.github/dependabot.yml` (weekly grouped minor/patch updates for `github-actions` and
+  `pip`), CodeQL Python scanning (`.github/workflows/codeql.yml`), OpenSSF Scorecard
+  (`.github/workflows/scorecard.yml`), and `pip-audit` dependency vulnerability checking in CI.
+* Updated `SECURITY.md` supported versions table to `0.6.x` supported, `< 0.6.0` not supported.
+
+### Behavior changes
+
+* Defaults are unchanged when `authoritative_fields` is not set (verified directly against
+  `assert_numeric_grounding()`: `authoritative_fields` defaults to empty and `strict` defaults to
+  `False`, preserving full-payload numeric grounding).
+* `EvalReport` gains an optional `policy` field (`PolicySummary | None`); this change is
+  additive, so existing JSON consumers may see a new top-level `policy` key.
 
 ## 0.5.0 (2026-12-02)
 
