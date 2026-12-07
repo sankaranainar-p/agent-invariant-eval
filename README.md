@@ -1,6 +1,7 @@
 # agent-invariant-eval
 
 [![CI](https://github.com/sankaranainar-p/agent-invariant-eval/actions/workflows/ci.yml/badge.svg)](https://github.com/sankaranainar-p/agent-invariant-eval/actions/workflows/ci.yml)
+[![OpenSSF Scorecard](https://api.securityscorecards.dev/projects/github.com/sankaranainar-p/agent-invariant-eval/badge)](https://securityscorecards.dev/viewer/?uri=github.com/sankaranainar-p/agent-invariant-eval)
 [![PyPI](https://img.shields.io/pypi/v/agent-invariant-eval.svg)](https://pypi.org/project/agent-invariant-eval/)
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24645029.svg)](https://doi.org/10.5281/zenodo.24645029)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/downloads/)

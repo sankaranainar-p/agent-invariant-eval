@@ -25,6 +25,11 @@ jobs:
       - run: pytest --cov=agent_eval --cov-report=term-missing --cov-fail-under=90
       - run: python examples/payment_dispute_agent/run_eval.py
       - run: python -m build
+      - name: Audit dependencies with pip-audit
+        if: matrix.python-version == '3.12'
+        run: |
+          pip install pip-audit
+          pip-audit
 
   langgraph:
     runs-on: ubuntu-latest
