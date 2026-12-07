@@ -33,6 +33,8 @@ jobs:
       - run: ruff check src tests examples
       - run: mypy src
       - run: pytest --cov=agent_eval --cov-fail-under=90
+        env:
+          HYPOTHESIS_PROFILE: ci
       - run: python -m build
       - name: Compute SHA-256 checksums
         run: |

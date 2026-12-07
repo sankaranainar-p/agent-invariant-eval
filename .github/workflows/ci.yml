@@ -23,6 +23,8 @@ jobs:
       - run: ruff check src tests examples
       - run: mypy src
       - run: pytest --cov=agent_eval --cov-report=term-missing --cov-fail-under=90
+        env:
+          HYPOTHESIS_PROFILE: ci
       - run: python examples/payment_dispute_agent/run_eval.py
       - run: python -m build
       - name: Audit dependencies with pip-audit
