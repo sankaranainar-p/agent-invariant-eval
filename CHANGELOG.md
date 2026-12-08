@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+## 0.6.4 (2026-12-08)
+
+### Fixed
+
+* `NoContextBloat` incremental/full equivalence on equal `start_ns`: both `NoContextBloat.check()`
+  and `_TrajectoryIndex` now break `start_ns` ties by insertion order in `trajectory.spans`
+  `(start_ns, order_idx)` instead of relying on `token_attribution()` post-order DFS vs `-depth`.
+  **Behavior note:** on equal start times, the earlier recorded span is the baseline.
+
+### Testing
+
+* Added a fixed regression test for the nested `start_ns` tie-break repro and a 2,000-case
+  randomized differential test in `tests/test_incremental_equivalence.py` asserting identical
+  gate-by-gate results (`invariant`, `passed`, `message`, `metrics`) and final outcomes with
+  incremental indexing enabled vs disabled across nested agents/LLMs/tools, roll-up/over-roll-up
+  tokens, out-of-order and unknown-parent `record_span` calls, and frequent equal timestamps.
+
 ## 0.6.3 (2026-12-08)
 
 ### Performance
