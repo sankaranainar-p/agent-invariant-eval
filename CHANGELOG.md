@@ -2,6 +2,40 @@
 
 ## Unreleased
 
+## 0.6.3 (2026-12-08)
+
+### Performance
+
+* Incremental roll-up token accounting: `_TrajectoryIndex` now tracks raw, subtree, and attributed
+  token shares per span and walks only the ancestor chain (O(depth)) on token updates, plus two
+  lazy-deletion heaps for O(1) amortized `NoContextBloat` tracking. Agent roll-up runs
+  (`agent > llm(tokens) + tool`, agent rolled-up) stay linear up to 10,000 spans (`0.1007`,
+  `0.0984`, `0.1055 ms/span` on GitHub Actions `ubuntu-latest`, `1.05x` ratio), with both tool-span
+  and agent roll-up scenarios gated at `<= 3.0x` in CI.
+* Extended `tests/test_incremental_equivalence.py` to 50 differential tests covering exact roll-up,
+  partial roll-up, over-roll-up (parent smaller than children), re-set tokens, multi-level roll-up,
+  and zero-millisecond timestamp ties.
+
+### Fixed
+
+* Masking idempotency and overlap handling (`src/agent_eval/invariants/compliance.py`):
+  - `_apply_masks()` now sorts findings by `(start, -end)` and merges overlapping spans in a single
+    O(N) pass so an inner finding (such as an SSN inside an email local-part) never suppresses
+    masking of the enclosing finding.
+  - `_PAN_CANDIDATE` excludes `***` prefixes (`(?<!\*\*\*)`) so the trailing 4 digits of an
+    already-masked PAN cannot re-match `find_pci()` with adjacent digits, while preserving Markdown
+    `*pan*` / `**pan**` detection.
+  - `_EMAIL` excludes `@` immediately before the local-part (`(?<![\w.+@-])`), and `mask_pii()` /
+    `mask_pci()` run to fixed point (bounded to 5 passes, zero extra work on clean text) so
+    `find_*(mask_*(t)) == []` and `mask_*(mask_*(t)) == mask_*(t)` hold under cascading overlaps.
+
+### Fuzzing and Testing
+
+* Updated `fuzz/fuzz_detectors.py` to assert zero post-mask findings and masking idempotency,
+  added committed regression seeds under `fuzz/corpus/` with matching unit tests in
+  `tests/test_fuzz_regressions.py`, and configured `.github/workflows/fuzz.yml` to upload crash
+  artifacts on failure.
+
 ## 0.6.2 (2026-12-08)
 
 ### Performance
