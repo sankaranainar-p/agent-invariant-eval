@@ -594,6 +594,8 @@ documentation (Dynatrace uses an `Api-Token` authorization header, Splunk Observ
 uses an `X-SF-Token` header). The emitter owns a private `TracerProvider` and does not touch
 the global one.
 
+Verified in CI against OpenTelemetry Collector 0.166.0 (`tests/otel/verify_collector.py`).
+
 ## Example: payment dispute agent
 
 `examples/payment_dispute_agent` simulates Triage, Ledger Lookup and Resolution agents. No

@@ -89,3 +89,40 @@ jobs:
       - run: pip install --no-deps -e .
       - run: ruff check evaluation/
       - run: python evaluation/run_accuracy.py --check-baseline evaluation/baseline.json
+
+  otel-collector:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - run: pip install --require-hashes -r requirements/ci.txt
+      - run: pip install --no-deps -e .
+      - name: Start OpenTelemetry Collector
+        run: |
+          mkdir -p out/otel
+          chmod 777 out/otel
+          docker run -d --rm --name otel-collector \
+            -p 4318:4318 \
+            -v "$PWD/tests/otel/collector-config.yaml:/etc/otelcol-contrib/config.yaml:ro" \
+            -v "$PWD/out/otel:/out" \
+            otel/opentelemetry-collector-contrib:0.166.0@sha256:3e18fe04181de50bdd72e23ad4a4d6214b54351e63d496f1c58127cc4541ad7f
+          for i in $(seq 1 30); do
+            if python -c "import socket; s=socket.create_connection(('127.0.0.1', 4318), 1); s.close()" 2>/dev/null; then
+              echo "Collector ready on 4318"
+              break
+            fi
+            sleep 1
+          done
+      - name: Export OTLP traces and verify Collector output
+        env:
+          OTEL_EXPORTER_OTLP_ENDPOINT: http://127.0.0.1:4318
+        run: python tests/otel/verify_collector.py --traces-file out/otel/traces.jsonl
+      - name: Stop OpenTelemetry Collector
+        if: always()
+        run: docker stop otel-collector || true
