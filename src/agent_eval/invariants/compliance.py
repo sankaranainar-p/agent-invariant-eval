@@ -550,10 +550,10 @@ def mask_pii(
     disable: Iterable[str] = (),
 ) -> str:
     """Return ``text`` with every PII finding replaced by its masked form."""
-    return _apply_masks(
-        text,
-        find_pii(
-            text,
+    result = text
+    for _ in range(5):
+        findings = find_pii(
+            result,
             detect_secrets=detect_secrets,
             entropy_threshold=entropy_threshold,
             require_routing_context=require_routing_context,
@@ -564,8 +564,14 @@ def mask_pii(
             context_mode=context_mode,
             extra_detectors=extra_detectors,
             disable=disable,
-        ),
-    )
+        )
+        if not findings:
+            break
+        updated = _apply_masks(result, findings)
+        if updated == result:
+            break
+        result = updated
+    return result
 
 
 class NoPII(BaseInvariant):
@@ -755,7 +761,16 @@ def find_pci(text: str, *, require_known_bin: bool = False) -> list[Finding]:
 
 
 def mask_pci(text: str, *, require_known_bin: bool = False) -> str:
-    return _apply_masks(text, find_pci(text, require_known_bin=require_known_bin))
+    result = text
+    for _ in range(5):
+        findings = find_pci(result, require_known_bin=require_known_bin)
+        if not findings:
+            break
+        updated = _apply_masks(result, findings)
+        if updated == result:
+            break
+        result = updated
+    return result
 
 
 class PCICompliant(BaseInvariant):
