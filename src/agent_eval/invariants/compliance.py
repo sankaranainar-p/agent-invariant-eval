@@ -208,7 +208,7 @@ _AADHAAR_CANDIDATE_MULTILINE = re.compile(
     rf"|[2-9]\d{{3}}{_AADHAAR_LINE_SEP}\d{{4}}{_AADHAAR_LINE_SEP}\d{{4}})"
     rf")(?!\d)"
 )
-_EMAIL = re.compile(r"(?<![\w.+-])[\w.+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+")
+_EMAIL = re.compile(r"(?<![\w.+@-])[\w.+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+")
 _KNOWN_SECRET = re.compile(
     r"(?<![A-Za-z0-9_-])(?:"
     r"(?:AKIA|ASIA)[0-9A-Z]{16}"

@@ -51,3 +51,9 @@ def test_overlapping_pan_candidates_masking_clean_and_idempotent() -> None:
     for text in samples:
         assert find_pci(text), f"expected at least one Luhn-valid PAN candidate in {text!r}"
         _assert_masking_invariants(text)
+
+
+def test_double_at_email_masking_clean_and_idempotent() -> None:
+    text = "111111110@II.RI6340470@II.RILHQ"
+    assert find_pii(text), "expected email finding"
+    _assert_masking_invariants(text)
