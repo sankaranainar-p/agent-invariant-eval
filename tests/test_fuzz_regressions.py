@@ -43,7 +43,11 @@ def test_fuzz_seed_corpus_entries() -> None:
 
 
 def test_overlapping_pan_candidates_masking_clean_and_idempotent() -> None:
-    # Adjacent card-like digit runs where masked last-4 digits sit next to following text.
-    text = "Q-663 4111-1111-1111-1111 1111-4111-1111-1111 32-633O"
-    assert find_pci(text), "expected at least one Luhn-valid PAN candidate"
-    _assert_masking_invariants(text)
+    # Adjacent card-like digit runs where masked last-4 digits sit next to following digits.
+    samples = [
+        "Q-663 4111-1111-1111-1111 1111-4111-1111-1111 32-633O",
+        "Q-663 33-6666373333663 33-6666373333693 33-663332 2-66 33-633O",
+    ]
+    for text in samples:
+        assert find_pci(text), f"expected at least one Luhn-valid PAN candidate in {text!r}"
+        _assert_masking_invariants(text)
