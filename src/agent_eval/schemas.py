@@ -9,10 +9,12 @@ contain cycles, which is exactly what the topology invariants look for.
 from __future__ import annotations
 
 import uuid
+from collections import Counter
+from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, model_validator
 
 AttributeValue = str | int | float | bool
 
@@ -92,6 +94,144 @@ class Span(BaseModel):
         return self.input_tokens + self.output_tokens
 
 
+@dataclass
+class _TrajectoryIndex:
+    """Incremental O(1) per-span index maintained during EvaluationSession runs.
+
+    Falls back cleanly to full recomputation if spans are mutated externally,
+    arrive out of timestamp order, fail DAG invariants, or have parent/child
+    token roll-up overlap.
+    """
+
+    valid: bool = True
+    indexed_count: int = 0
+    dag_valid: bool = True
+    seen_ids: set[str] = field(default_factory=set)
+    parent_of: dict[str, str | None] = field(default_factory=dict)
+    last_start_ns: int | None = None
+    min_start_ns: int | None = None
+    max_end_ns: int = 0
+    tool_count: int = 0
+    error_tool_ids: set[str] = field(default_factory=set)
+    last_agent: str | None = None
+    handoff_count: int = 0
+    visit_counts: Counter[str] = field(default_factory=Counter)
+    edge_counts: Counter[tuple[str, str]] = field(default_factory=Counter)
+    max_visits: int = 0
+    max_edge_repeats: int = 0
+    cyclic: bool = False
+    cyclic_dirty: bool = False
+    tokens_dirty: bool = False
+    token_spans: dict[str, tuple[int, int]] = field(default_factory=dict)
+    has_token_descendant: set[str] = field(default_factory=set)
+    total_input_tokens: int = 0
+    total_output_tokens: int = 0
+    bloat_count: int = 0
+    bloat_first_input: int = 0
+    bloat_max_input: int = 0
+    bloat_cumulative_input: int = 0
+    bloat_last_start_ns: int | None = None
+
+    def _update_tokens(self, span: Span) -> None:
+        if self.tokens_dirty:
+            return
+        prev = self.token_spans.get(span.span_id, (0, 0))
+        cur = (span.input_tokens, span.output_tokens)
+        if cur == prev:
+            return
+        if span.span_id in self.token_spans:
+            self.tokens_dirty = True
+            return
+        if span.span_id in self.has_token_descendant:
+            self.tokens_dirty = True
+            return
+        parent = span.parent_id
+        while parent is not None:
+            if parent in self.token_spans:
+                self.tokens_dirty = True
+                return
+            if parent in self.has_token_descendant:
+                break
+            self.has_token_descendant.add(parent)
+            parent = self.parent_of.get(parent)
+        self.token_spans[span.span_id] = cur
+        self.total_input_tokens += cur[0]
+        self.total_output_tokens += cur[1]
+        if span.kind in (SpanKind.AGENT, SpanKind.LLM) and cur[0] > 0:
+            if self.bloat_last_start_ns is not None and span.start_ns < self.bloat_last_start_ns:
+                self.tokens_dirty = True
+                return
+            if self.bloat_count == 0:
+                self.bloat_first_input = cur[0]
+            self.bloat_count += 1
+            self.bloat_cumulative_input += cur[0]
+            if cur[0] > self.bloat_max_input:
+                self.bloat_max_input = cur[0]
+            self.bloat_last_start_ns = span.start_ns
+
+    def append(self, span: Span) -> None:
+        if not self.valid:
+            return
+        self.indexed_count += 1
+        if self.last_start_ns is not None and span.start_ns < self.last_start_ns:
+            self.valid = False
+            return
+        self.last_start_ns = span.start_ns
+        if self.min_start_ns is None or span.start_ns < self.min_start_ns:
+            self.min_start_ns = span.start_ns
+        span_end = span.end_ns if span.end_ns is not None else span.start_ns
+        if span_end > self.max_end_ns:
+            self.max_end_ns = span_end
+
+        if span.span_id in self.seen_ids or (
+            span.parent_id is not None and span.parent_id not in self.seen_ids
+        ):
+            self.dag_valid = False
+            self.tokens_dirty = True
+        else:
+            self.seen_ids.add(span.span_id)
+            self.parent_of[span.span_id] = span.parent_id
+
+        if span.kind is SpanKind.TOOL:
+            self.tool_count += 1
+            if span.status is SpanStatus.ERROR:
+                self.error_tool_ids.add(span.span_id)
+        elif span.kind is SpanKind.AGENT:
+            agent = span.agent_name or span.name
+            if self.last_agent is None or self.last_agent != agent:
+                if self.last_agent is not None:
+                    edge = (self.last_agent, agent)
+                    self.handoff_count += 1
+                    self.edge_counts[edge] += 1
+                    if self.edge_counts[edge] > self.max_edge_repeats:
+                        self.max_edge_repeats = self.edge_counts[edge]
+                    if self.edge_counts[edge] == 1:
+                        self.cyclic_dirty = True
+                self.last_agent = agent
+                self.visit_counts[agent] += 1
+                if self.visit_counts[agent] > self.max_visits:
+                    self.max_visits = self.visit_counts[agent]
+
+        if span.input_tokens or span.output_tokens:
+            self._update_tokens(span)
+
+    def update(self, span: Span) -> None:
+        if not self.valid:
+            return
+        if span.span_id not in self.seen_ids or self.parent_of.get(span.span_id) != span.parent_id:
+            self.valid = False
+            return
+        span_end = span.end_ns if span.end_ns is not None else span.start_ns
+        if span_end > self.max_end_ns:
+            self.max_end_ns = span_end
+        if span.kind is SpanKind.TOOL:
+            if span.status is SpanStatus.ERROR:
+                self.error_tool_ids.add(span.span_id)
+            else:
+                self.error_tool_ids.discard(span.span_id)
+        self._update_tokens(span)
+
+
 class Trajectory(BaseModel):
     """A full (or in progress) agent execution trace."""
 
@@ -107,6 +247,26 @@ class Trajectory(BaseModel):
     end_ns: int | None = Field(default=None, ge=0)
     # Set when the wrapped agent raised an exception that was not handled.
     error: str | None = None
+    _index: _TrajectoryIndex | None = PrivateAttr(default=None)
+
+    def _enable_index(self) -> None:
+        if self._index is None:
+            idx = _TrajectoryIndex()
+            for span in self.spans:
+                idx.append(span)
+            self._index = idx
+
+    def _index_append(self, span: Span) -> None:
+        if self._index is not None:
+            self._index.append(span)
+
+    def _index_update(self, span: Span) -> None:
+        if self._index is not None:
+            self._index.update(span)
+
+    def _incremental_ready(self) -> bool:
+        idx = self._index
+        return idx is not None and idx.valid and idx.indexed_count == len(self.spans)
 
     # ---- ordering and selection -------------------------------------------------
 
@@ -194,18 +354,41 @@ class Trajectory(BaseModel):
 
     @property
     def total_input_tokens(self) -> int:
+        if self._incremental_ready():
+            idx = self._index
+            assert idx is not None
+            if not idx.tokens_dirty:
+                return idx.total_input_tokens
         return sum(row[1] for row in self.token_attribution())
 
     @property
     def total_output_tokens(self) -> int:
+        if self._incremental_ready():
+            idx = self._index
+            assert idx is not None
+            if not idx.tokens_dirty:
+                return idx.total_output_tokens
         return sum(row[2] for row in self.token_attribution())
 
     @property
     def total_tokens(self) -> int:
+        if self._incremental_ready():
+            idx = self._index
+            assert idx is not None
+            if not idx.tokens_dirty:
+                return idx.total_input_tokens + idx.total_output_tokens
         return sum(row[1] + row[2] for row in self.token_attribution())
 
     @property
     def latency_ms(self) -> float:
+        if self._incremental_ready():
+            idx = self._index
+            assert idx is not None
+            start = self.start_ns or (idx.min_start_ns if idx.min_start_ns is not None else 0)
+            end = self.end_ns if self.end_ns is not None else (
+                idx.max_end_ns if idx.indexed_count else start
+            )
+            return max(0.0, (end - start) / 1e6)
         starts = [s.start_ns for s in self.spans]
         ends = [s.end_ns if s.end_ns is not None else s.start_ns for s in self.spans]
         start = self.start_ns or (min(starts) if starts else 0)
@@ -213,6 +396,26 @@ class Trajectory(BaseModel):
         return max(0.0, (end - start) / 1e6)
 
     def metrics(self) -> dict[str, float]:
+        if self._incremental_ready():
+            idx = self._index
+            assert idx is not None
+            if not idx.tokens_dirty:
+                input_tokens = idx.total_input_tokens
+                output_tokens = idx.total_output_tokens
+            else:
+                usage = self.token_attribution()
+                input_tokens = sum(row[1] for row in usage)
+                output_tokens = sum(row[2] for row in usage)
+            return {
+                "latency_ms": round(self.latency_ms, 3),
+                "input_tokens": float(input_tokens),
+                "output_tokens": float(output_tokens),
+                "total_tokens": float(input_tokens + output_tokens),
+                "span_count": float(len(self.spans)),
+                "hops": float(idx.handoff_count),
+                "tool_calls": float(idx.tool_count),
+                "tool_errors": float(len(idx.error_tool_ids)),
+            }
         tools = self.tool_spans()
         usage = self.token_attribution()
         input_tokens = sum(row[1] for row in usage)

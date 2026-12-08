@@ -289,6 +289,12 @@ def main() -> None:
     parser.add_argument(
         "--markdown", type=Path, default=None, help="Optional path to write Markdown output"
     )
+    parser.add_argument(
+        "--max-scaling-ratio",
+        type=float,
+        default=None,
+        help="Fail if per-span median at 10,000 spans exceeds this multiple of 100 spans",
+    )
     args = parser.parse_args()
 
     env = {
@@ -312,6 +318,18 @@ def main() -> None:
     if args.markdown:
         args.markdown.parent.mkdir(parents=True, exist_ok=True)
         args.markdown.write_text(md, encoding="utf-8")
+
+    if args.max_scaling_ratio is not None:
+        by_n = {row["spans"]: row["per_span_median_ms"] for row in data["span_scaling"]}
+        ratio = by_n[10_000] / by_n[100]
+        print(
+            f"Scaling ratio (10,000 / 100 per-span median): {ratio:.2f}x "
+            f"(limit {args.max_scaling_ratio:.2f}x)"
+        )
+        if ratio > args.max_scaling_ratio:
+            raise SystemExit(
+                f"Non-linear span scaling detected: {ratio:.2f}x > {args.max_scaling_ratio:.2f}x"
+            )
 
 
 if __name__ == "__main__":

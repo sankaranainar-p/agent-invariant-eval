@@ -73,6 +73,12 @@ class ValidSpanDAG(BaseInvariant):
     stages: ClassVar[frozenset[Stage]] = _RUNTIME_STAGES
 
     def check(self, trajectory: Trajectory, stage: Stage) -> AssertionResult:
+        if stage is Stage.SPAN and trajectory._incremental_ready():
+            idx = trajectory._index
+            if idx is not None and idx.dag_valid:
+                return self.ok(
+                    stage, "span graph is a valid DAG", spans=float(len(trajectory.spans))
+                )
         errors = trajectory.dag_errors()
         if errors:
             return self.fail(stage, "span graph is not a valid DAG", evidence=errors)
@@ -118,6 +124,32 @@ class NoRoutingLoops(BaseInvariant):
         self.max_visits_per_agent = max_visits_per_agent
 
     def check(self, trajectory: Trajectory, stage: Stage) -> AssertionResult:
+        if stage is Stage.SPAN and trajectory._incremental_ready():
+            idx = trajectory._index
+            if idx is not None:
+                hops = idx.handoff_count
+                max_visits = idx.max_visits
+                max_edge_repeats = idx.max_edge_repeats
+                violated = (
+                    hops > self.max_hops
+                    or max_edge_repeats > self.max_edge_repeats
+                    or (
+                        self.max_visits_per_agent is not None
+                        and max_visits > self.max_visits_per_agent
+                    )
+                )
+                if not violated:
+                    if idx.cyclic_dirty:
+                        idx.cyclic = find_cycle(idx.edge_counts.keys()) is not None
+                        idx.cyclic_dirty = False
+                    return self.ok(
+                        stage,
+                        f"{hops} hop(s), no runaway routing",
+                        hops=float(hops),
+                        max_visits=float(max_visits),
+                        max_edge_repeats=float(max_edge_repeats),
+                        cyclic=float(idx.cyclic),
+                    )
         sequence = trajectory.agent_sequence()
         handoffs = trajectory.handoffs()
         hops = len(handoffs)
@@ -190,6 +222,28 @@ class NoContextBloat(BaseInvariant):
         self.max_cumulative_input_tokens = max_cumulative_input_tokens
 
     def check(self, trajectory: Trajectory, stage: Stage) -> AssertionResult:
+        if stage is Stage.SPAN and trajectory._incremental_ready():
+            idx = trajectory._index
+            if idx is not None and not idx.tokens_dirty:
+                cumulative = idx.bloat_cumulative_input
+                baseline = (
+                    max(idx.bloat_first_input, self.min_baseline_tokens)
+                    if idx.bloat_count
+                    else self.min_baseline_tokens
+                )
+                growth = (idx.bloat_max_input / baseline) if idx.bloat_count else 0.0
+                limit = self.max_cumulative_input_tokens
+                violated = (idx.bloat_count >= 2 and growth > self.max_growth_factor) or (
+                    limit is not None and cumulative > limit
+                )
+                if not violated:
+                    return self.ok(
+                        stage,
+                        "input token growth within bounds",
+                        cumulative_input_tokens=float(cumulative),
+                        growth_factor=round(growth, 3),
+                        baseline_tokens=float(baseline),
+                    )
         steps = sorted(
             (
                 (span, input_tokens)

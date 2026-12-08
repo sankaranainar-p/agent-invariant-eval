@@ -65,7 +65,7 @@ jobs:
           python-version: "3.12"
       - run: pip install --require-hashes -r requirements/ci.txt
       - run: pip install --no-deps -e .
-      - run: python benchmarks/run_benchmarks.py --json out/benchmarks.json --markdown out/benchmarks.md
+      - run: python benchmarks/run_benchmarks.py --json out/benchmarks.json --markdown out/benchmarks.md --max-scaling-ratio 3.0
       - name: Upload benchmark results
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

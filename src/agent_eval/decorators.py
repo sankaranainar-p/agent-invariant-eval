@@ -117,6 +117,7 @@ class SpanScope:
     def set_tokens(self, input_tokens: int = 0, output_tokens: int = 0) -> SpanScope:
         self.span.input_tokens = input_tokens
         self.span.output_tokens = output_tokens
+        self._session._notify_span_updated(self.span)
         return self
 
     def set_attribute(self, key: str, value: AttributeValue) -> SpanScope:
@@ -188,6 +189,7 @@ class EvaluationSession:
         self.model = model
         self.on_report = on_report
         self.trajectory = Trajectory(name=name, model=model)
+        self.trajectory._enable_index()
         self.report: EvalReport | None = None
         self._lock = threading.RLock()
         self._token: contextvars.Token[EvaluationSession | None] | None = None
@@ -323,6 +325,7 @@ class EvaluationSession:
             if span.end_ns is None:
                 span.end_ns = max(span.start_ns, self.clock())
             self.trajectory.spans.append(span)
+            self.trajectory._index_append(span)
             if not self.blocked:
                 self._check(Stage.SPAN, span)
         return span
@@ -411,17 +414,24 @@ class EvaluationSession:
         with self._lock:
             span.start_ns = self.clock()
             self.trajectory.spans.append(span)
+            self.trajectory._index_append(span)
             if span.input is not None and not self.blocked:
                 self._prechecked_inputs[span.span_id] = span.input
                 try:
                     self._check(Stage.SPAN, span)
                 except InvariantViolation:
                     span.end_ns = span.start_ns
+                    self.trajectory._index_update(span)
                     raise
+
+    def _notify_span_updated(self, span: Span) -> None:
+        with self._lock:
+            self.trajectory._index_update(span)
 
     def _close(self, span: Span, *, check: bool) -> None:
         with self._lock:
             span.end_ns = max(span.start_ns, self.clock())
+            self.trajectory._index_update(span)
             prechecked = self._prechecked_inputs.pop(span.span_id, None)
             if check and not self.blocked:
                 focus = (

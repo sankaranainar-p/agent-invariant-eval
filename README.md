@@ -660,10 +660,10 @@ table, sample false positives/negatives, limits, and reproduction command.
   the parent, but do not mix the two under one parent.
 * **Passthrough streaming is not fail closed.** See the streaming table.
 * **Threads.** Context local span parents cover asyncio. Plain threads need `parent_id`.
-* **Cost of checks.** Payload scanning is linear in the run: each payload is scanned when it
-  is recorded and once more in the final pass. Structural checks (DAG, routing, tokens) still
-  walk the span list at every span boundary. That is about 1 to 2 ms per boundary at 1,600
-  spans on a laptop class CPU.
+* **Cost of checks.** Both payload scanning and structural checks (DAG, routing, context bloat,
+  SLA budgets) are O(1) per span boundary during a session and O(N) overall, followed by a single
+  full pass at output finalization. See [docs/performance.md](docs/performance.md) for measured
+  numbers from 100 to 10,000 spans.
 * **Simulated benchmark numbers.** The bundled example uses fictional models, prices and
   latencies. Plug in a real runner for real numbers.
 
