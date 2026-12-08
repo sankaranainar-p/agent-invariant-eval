@@ -623,6 +623,15 @@ total; single-span gate latencies are `0.015 ms` to `0.056 ms`; detector through
 invariants walk the span list at each span boundary. See [docs/performance.md](docs/performance.md)
 for the full tables, environment details, and reproduction command (`python benchmarks/run_benchmarks.py`).
 
+## Accuracy
+
+On a held-out synthetic corpus of 2,000 positives and 2,000 hard negatives per detector kind
+(`evaluation/run_accuracy.py`), 7 of 10 detectors achieve 100% precision and recall;
+`high_entropy_secret` scores 97.51% precision / 100% recall, `aadhaar_vid` scores 80.00% precision
+/ 100% recall, and `money` scores 100% precision / 94.50% recall. These are synthetic-corpus
+results, not real-world accuracy guarantees. See [docs/accuracy.md](docs/accuracy.md) for the full
+table, sample false positives/negatives, limits, and reproduction command.
+
 ## Limits
 
 * **Cooperative SLA.** Budgets are checked at span boundaries. A call that is still running is
