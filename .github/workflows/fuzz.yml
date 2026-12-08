@@ -24,4 +24,16 @@ jobs:
       - run: pip install --require-hashes -r requirements/fuzz.txt
       - run: pip install --no-deps -e .
       - name: Run Atheris detector fuzzer (60s)
-        run: python fuzz/fuzz_detectors.py -max_total_time=60 -print_final_stats=1
+        run: |
+          mkdir -p fuzz/crashes
+          python fuzz/fuzz_detectors.py fuzz/corpus \
+            -artifact_prefix=fuzz/crashes/ \
+            -max_total_time=60 \
+            -print_final_stats=1
+      - name: Upload fuzz crash artifacts on failure
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-crashes
+          path: fuzz/crashes/
+          if-no-files-found: ignore

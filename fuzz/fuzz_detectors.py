@@ -16,7 +16,7 @@ with atheris.instrument_imports():
     )
 
 
-def _check_findings(text: str, findings: list, masked_text: str) -> None:
+def _check_findings(text: str, findings: list) -> None:
     for finding in findings:
         assert 0 <= finding.start < finding.end <= len(text), (
             f"invalid finding bounds: {finding!r} for len={len(text)}"
@@ -25,10 +25,6 @@ def _check_findings(text: str, findings: list, masked_text: str) -> None:
         assert raw not in finding.masked, (
             f"masked evidence leaked raw value: kind={finding.kind!r}"
         )
-        if len(raw) >= 6 and text.count(raw) == 1:
-            assert raw not in masked_text, (
-                f"masked output leaked raw value: kind={finding.kind!r}"
-            )
 
 
 def test_one_input(data: bytes) -> None:
@@ -36,12 +32,18 @@ def test_one_input(data: bytes) -> None:
     text = fdp.ConsumeUnicodeNoSurrogates(4096)
 
     pii_findings = find_pii(text)
+    _check_findings(text, pii_findings)
     pii_masked = mask_pii(text)
-    _check_findings(text, pii_findings, pii_masked)
+    rem_pii = find_pii(pii_masked)
+    assert rem_pii == [], f"find_pii(mask_pii(text)) not empty: {rem_pii!r}"
+    assert mask_pii(pii_masked) == pii_masked, "mask_pii is not idempotent"
 
     pci_findings = find_pci(text)
+    _check_findings(text, pci_findings)
     pci_masked = mask_pci(text)
-    _check_findings(text, pci_findings, pci_masked)
+    rem_pci = find_pci(pci_masked)
+    assert rem_pci == [], f"find_pci(mask_pci(text)) not empty: {rem_pci!r}"
+    assert mask_pci(pci_masked) == pci_masked, "mask_pci is not idempotent"
 
     figures = extract_monetary_figures(text)
     assert isinstance(figures, list)
