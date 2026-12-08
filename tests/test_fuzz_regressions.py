@@ -57,3 +57,9 @@ def test_double_at_email_masking_clean_and_idempotent() -> None:
     text = "111111110@II.RI6340470@II.RILHQ"
     assert find_pii(text), "expected email finding"
     _assert_masking_invariants(text)
+
+
+def test_ssn_inside_email_masking_clean_and_idempotent() -> None:
+    text = "Q41111\r-331-33-1666-663-3350@II.R555+4I5p"
+    assert find_pii(text), "expected overlapping SSN and email findings"
+    _assert_masking_invariants(text)

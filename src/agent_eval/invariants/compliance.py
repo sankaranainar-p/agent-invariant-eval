@@ -514,14 +514,25 @@ def find_pii(
 
 
 def _apply_masks(text: str, findings: Iterable[Finding]) -> str:
-    result = text
-    last_start = len(text) + 1
-    for finding in sorted(findings, key=lambda f: f.start, reverse=True):
-        if finding.end > last_start:
-            continue  # overlapping finding already masked
-        result = result[: finding.start] + finding.masked + result[finding.end :]
-        last_start = finding.start
-    return result
+    ordered = sorted(findings, key=lambda f: (f.start, -f.end))
+    if not ordered:
+        return text
+    merged: list[tuple[int, int, str]] = []
+    for finding in ordered:
+        if not merged or finding.start >= merged[-1][1]:
+            merged.append((finding.start, finding.end, finding.masked))
+        elif finding.end > merged[-1][1]:
+            # Partial overlap: cover the entire union so neither finding leaks.
+            start, _, _ = merged[-1]
+            merged[-1] = (start, finding.end, "***")
+    parts: list[str] = []
+    cursor = 0
+    for start, end, masked in merged:
+        parts.append(text[cursor:start])
+        parts.append(masked)
+        cursor = end
+    parts.append(text[cursor:])
+    return "".join(parts)
 
 
 def mask_pii(
