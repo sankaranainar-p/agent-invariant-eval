@@ -1,0 +1,27 @@
+name: fuzz
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "17 4 * * 1"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  fuzz:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+      - run: pip install --require-hashes -r requirements/fuzz.txt
+      - run: pip install --no-deps -e .
+      - name: Run Atheris detector fuzzer (60s)
+        run: python fuzz/fuzz_detectors.py -max_total_time=60 -print_final_stats=1
