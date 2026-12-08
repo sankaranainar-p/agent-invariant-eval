@@ -1,6 +1,7 @@
 # agent-invariant-eval
 
 [![CI](https://github.com/sankaranainar-p/agent-invariant-eval/actions/workflows/ci.yml/badge.svg)](https://github.com/sankaranainar-p/agent-invariant-eval/actions/workflows/ci.yml)
+[![Docs](https://img.shields.io/badge/docs-GitHub%20Pages-blue.svg)](https://sankaranainar-p.github.io/agent-invariant-eval/)
 [![OpenSSF Scorecard](https://api.securityscorecards.dev/projects/github.com/sankaranainar-p/agent-invariant-eval/badge)](https://securityscorecards.dev/viewer/?uri=github.com/sankaranainar-p/agent-invariant-eval)
 [![PyPI](https://img.shields.io/pypi/v/agent-invariant-eval.svg)](https://pypi.org/project/agent-invariant-eval/)
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24645029.svg)](https://doi.org/10.5281/zenodo.24645029)
@@ -619,11 +620,12 @@ on a routing loop, the frontier table, and the span export to `out/otel_spans.js
 
 ## Performance
 
-With `default_registry()`, median overhead at 1,000 tool spans is **0.83 ms per span** (`831.9 ms`
-total; single-span gate latencies are `0.015 ms` to `0.056 ms`; detector throughput is `12.4` to
-`30.5 MB/s`). Note that session overhead scales quadratically with span count because structural
-invariants walk the span list at each span boundary. See [docs/performance.md](docs/performance.md)
-for the full tables, environment details, and reproduction command (`python benchmarks/run_benchmarks.py`).
+With `default_registry()`, median overhead at 1,000 tool spans on GitHub Actions `ubuntu-latest`
+is **2.84 ms per span** (`2840.2 ms` total; single-span gate latencies are `0.066 ms` to `0.238 ms`;
+detector throughput is `4.07` to `9.57 MB/s`). Note that session overhead scales quadratically
+with span count because structural invariants walk the span list at each span boundary. See
+[docs/performance.md](docs/performance.md) for the full tables, environment details, and
+reproduction command (`python benchmarks/run_benchmarks.py`).
 
 ## Accuracy
 

@@ -14,6 +14,7 @@ authors:
     family-names: Paramasivan
     orcid: "https://orcid.org/0009-0006-1738-3863"
 repository-code: "https://github.com/sankaranainar-p/agent-invariant-eval"
+url: "https://sankaranainar-p.github.io/agent-invariant-eval/"
 license: MIT
 doi: 10.5281/zenodo.24645029
 version: "0.6.1"

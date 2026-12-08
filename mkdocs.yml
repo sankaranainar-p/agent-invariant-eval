@@ -1,0 +1,52 @@
+site_name: agent-invariant-eval
+site_description: Deterministic, fail-closed governance and evaluation for multi-agent workflows.
+site_url: https://sankaranainar-p.github.io/agent-invariant-eval/
+repo_url: https://github.com/sankaranainar-p/agent-invariant-eval
+repo_name: sankaranainar-p/agent-invariant-eval
+
+theme:
+  name: material
+  features:
+    - navigation.sections
+    - navigation.instant
+    - content.code.copy
+    - search.highlight
+
+markdown_extensions:
+  - admonition
+  - pymdownx.highlight:
+      anchor_linenums: true
+  - pymdownx.superfences
+  - pymdownx.snippets:
+      base_path: ["."]
+  - tables
+
+plugins:
+  - search
+  - mkdocstrings:
+      handlers:
+        python:
+          paths: [src]
+          options:
+            docstring_style: google
+            show_source: false
+            show_root_heading: true
+            members_order: source
+
+nav:
+  - Home: index.md
+  - Quickstart: quickstart.md
+  - Guides:
+      - When checks run: when-checks-run.md
+      - Invariants: invariants.md
+      - Writing a custom detector: custom-detector.md
+      - Field-aware grounding: field-aware-grounding.md
+      - Using with an LLM judge: llm-judge.md
+      - OpenTelemetry: opentelemetry.md
+  - Evidence:
+      - Performance: performance.md
+      - Accuracy: accuracy.md
+      - Verifying a release: verifying-a-release.md
+  - Reference:
+      - API reference: api.md
+      - Changelog: changelog.md

@@ -48,6 +48,7 @@ dev = [
 agent-eval = "agent_eval.cli:app"
 
 [project.urls]
+Documentation = "https://sankaranainar-p.github.io/agent-invariant-eval/"
 Repository = "https://github.com/sankaranainar-p/agent-invariant-eval"
 Issues = "https://github.com/sankaranainar-p/agent-invariant-eval/issues"
 Changelog = "https://github.com/sankaranainar-p/agent-invariant-eval/blob/main/CHANGELOG.md"

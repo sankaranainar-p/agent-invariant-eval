@@ -1,0 +1,9 @@
+# Direct dependencies for building the MkDocs documentation site.
+mkdocs>=1.6,<2
+mkdocs-material>=9.5
+mkdocstrings[python]>=0.26
+pydantic>=2.6
+opentelemetry-api>=1.27
+opentelemetry-sdk>=1.27
+opentelemetry-exporter-otlp-proto-http>=1.27
+typer>=0.12
