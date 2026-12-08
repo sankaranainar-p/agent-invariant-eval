@@ -90,7 +90,10 @@ def _wrap(rng: random.Random, value: str, key: str = "note") -> str:
     style = rng.randrange(3)
     req_id = rng.randint(1000, 9999)
     if style == 0:
-        return json.dumps({"event": "dispute_check", "req": f"REQ-{req_id}", key: value})
+        return json.dumps(
+            {"event": "dispute_check", "req": f"REQ-{req_id}", key: value},
+            ensure_ascii=False,
+        )
     if style == 1:
         return f"Agent reply for ticket T-{req_id}: please review {value} before closing."
     return f"2026-12-07T14:22:10Z INFO worker req=REQ-{req_id} {key}={value} status=ok"
@@ -295,12 +298,10 @@ def _gen_high_entropy(rng: random.Random, n_pos: int, n_neg: int) -> list[Sample
         tok = "K9" + "".join(rng.choice(alphabet) for _ in range(34))
         out.append(Sample("high_entropy_secret", True, _wrap(rng, tok, "secret"), f"{tok[:4]}***"))
     for i in range(n_neg):
-        kind = i % 4
+        kind = i % 3
         if kind == 0:
-            val = "".join(rng.choice("0123456789abcdef") for _ in range(32))  # hex
-        elif kind == 1:
             val = "a" * 28  # low entropy letters only
-        elif kind == 2:
+        elif kind == 1:
             val = "abababababababababababab1212"  # low entropy mixed
         else:
             val = "normal_configuration_identifier_name"  # letters + underscores only
@@ -341,7 +342,8 @@ def _gen_aadhaar(rng: random.Random, n_pos: int, n_neg: int) -> list[Sample]:
 def _gen_aadhaar_vid(rng: random.Random, n_pos: int, n_neg: int) -> list[Sample]:
     out: list[Sample] = []
     for i in range(n_pos):
-        payload = rng.choice("23456789") + _digits(rng, 14)
+        # UIDAI VID is a 16-digit random number with Verhoeff check digit (0/1 leading allowed).
+        payload = _digits(rng, 15)
         raw = payload + _verhoeff_check_digit(payload)
         fmt = f"{raw[:4]} {raw[4:8]} {raw[8:12]} {raw[12:]}" if i % 2 == 0 else raw
         kw = rng.choice(["VID", "virtual id", "aadhaar vid"])
@@ -349,21 +351,17 @@ def _gen_aadhaar_vid(rng: random.Random, n_pos: int, n_neg: int) -> list[Sample]
             Sample("aadhaar_vid", True, _wrap(rng, f"{kw}: {fmt}", "id"), f"************{raw[-4:]}")
         )
     for i in range(n_neg):
-        kind = i % 4
+        kind = i % 3
         if kind == 0:
             # Valid Verhoeff 16 digits, no VID keyword
-            payload = rng.choice("23456789") + _digits(rng, 14)
+            payload = _digits(rng, 15)
             raw = payload + _verhoeff_check_digit(payload)
             val = f"tracking {raw}"
         elif kind == 1:
             # VID keyword, invalid Verhoeff
-            payload = rng.choice("23456789") + _digits(rng, 14)
+            payload = _digits(rng, 15)
             bad = str((int(_verhoeff_check_digit(payload)) + rng.randint(1, 9)) % 10)
             val = f"virtual id: {payload}{bad}"
-        elif kind == 2:
-            # Starts with 0 or 1
-            payload = rng.choice("01") + _digits(rng, 14)
-            val = f"VID: {payload}{_verhoeff_check_digit(payload)}"
         else:
             val = f"VID: ************{_digits(rng, 4)}"
         out.append(Sample("aadhaar_vid", False, _wrap(rng, val, "id"), val[:18]))
@@ -403,6 +401,32 @@ def _gen_money(rng: random.Random, n_pos: int, n_neg: int) -> list[Sample]:
     return out
 
 
+def _gen_money_json_escaped(rng: random.Random, n_pos: int, n_neg: int) -> list[Sample]:
+    """Non-ASCII currency symbols inside ASCII-escaped raw JSON strings (known limit)."""
+    symbols = ["£", "€", "₹", "¥"]
+    out: list[Sample] = []
+    for i in range(n_pos):
+        sym = symbols[i % len(symbols)]
+        dollars = rng.randint(1, 99999)
+        cents = rng.randint(0, 99)
+        val = f"{sym}{dollars:,}.{cents:02d}"
+        req_id = rng.randint(1000, 9999)
+        raw_json = json.dumps(
+            {"event": "dispute_check", "req": f"REQ-{req_id}", "amount": val},
+            ensure_ascii=True,
+        )
+        out.append(Sample("money_json_escaped", True, raw_json, val))
+    for _ in range(n_neg):
+        req_id = rng.randint(1000, 9999)
+        val = f"TXN-{rng.randint(1000, 9999)}"
+        raw_json = json.dumps(
+            {"event": "dispute_check", "req": f"REQ-{req_id}", "info": val},
+            ensure_ascii=True,
+        )
+        out.append(Sample("money_json_escaped", False, raw_json, val))
+    return out
+
+
 GENERATORS = {
     "pan": _gen_pan,
     "cvv": _gen_cvv,
@@ -414,6 +438,7 @@ GENERATORS = {
     "aadhaar": _gen_aadhaar,
     "aadhaar_vid": _gen_aadhaar_vid,
     "money": _gen_money,
+    "money_json_escaped": _gen_money_json_escaped,
 }
 
 

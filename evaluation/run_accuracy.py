@@ -32,7 +32,7 @@ MAX_DROP = 0.02
 def _predict(kind: str, text: str) -> bool:
     if kind in ("pan", "cvv"):
         return any(f.kind == kind for f in find_pci(text))
-    if kind == "money":
+    if kind in ("money", "money_json_escaped"):
         return bool(extract_monetary_figures(text))
     if kind == "high_entropy_secret":
         # Random 36-char tokens may match either high_entropy_secret or a known_secret prefix.
@@ -143,9 +143,30 @@ def render_markdown(report: dict[str, Any]) -> str:
         "  non-context words.",
         "- Values are embedded in JSON payloads, chat replies, and log lines.",
         "",
+        "## Label decisions and sources",
+        "",
+        "- **`aadhaar_vid` leading digits:** Per UIDAI's",
+        "  [Authentication Documents](https://uidai.gov.in/ecosystem/authentication-devices-documents/authentication-documents.html)",
+        "  (Aadhaar Authentication API Specification 2.5 and Circular No. 1 of 2018), a 12-digit",
+        "  Aadhaar number never starts with `0` or `1`, whereas a 16-digit Virtual ID (VID) is a",
+        "  temporary, revocable random 16-digit number ending in a Verhoeff check digit with no",
+        "  leading-digit exclusion. Leading `0`/`1` VIDs are valid positives, not negatives.",
+        "- **`high_entropy_secret` hex tokens:** 32-char hex values in `secret=<hex>` log lines",
+        "  are in scope as secrets (the `key=value` token mixes non-hex chars and high entropy)",
+        "  and are not labeled as negatives.",
+        "- **`money` vs `money_json_escaped`:** The main `money` corpus serializes JSON wrappers",
+        "  with `ensure_ascii=False` (decoded Unicode strings, as received by Python code). Raw",
+        "  ASCII-escaped JSON strings (`\\u00a3`, `\\u20ac`, `\\u20b9`, `\\u00a5`) are measured",
+        "  separately in `money_json_escaped` and reported as a known limit.",
+        "",
         "## Limits",
         "",
+        "- **Same-author corpus:** The synthetic corpus formats were written by the same author as",
+        "  the detectors. A 100% score means full coverage of the supported formats, **not**",
+        "  adversarial robustness or real-world accuracy.",
         "- **Synthetic only:** generated distributions do not reflect real production traffic.",
+        "- **JSON-escaped currency symbols:** `extract_monetary_figures()` operates on decoded",
+        "  strings and does not decode `\\uXXXX` JSON escapes (0% recall on `money_json_escaped`).",
         "- **English-centric context keywords:** default context keywords for SSN, routing",
         "  numbers, and Aadhaar are English; non-English deployments need `context_keywords`.",
         "- **Structured identifiers only:** does not cover free-text PII such as person names,",

@@ -621,20 +621,20 @@ on a routing loop, the frontier table, and the span export to `out/otel_spans.js
 ## Performance
 
 With `default_registry()`, median overhead at 1,000 tool spans on GitHub Actions `ubuntu-latest`
-is **2.84 ms per span** (`2840.2 ms` total; single-span gate latencies are `0.066 ms` to `0.238 ms`;
-detector throughput is `4.07` to `9.57 MB/s`). Note that session overhead scales quadratically
-with span count because structural invariants walk the span list at each span boundary. See
-[docs/performance.md](docs/performance.md) for the full tables, environment details, and
-reproduction command (`python benchmarks/run_benchmarks.py`).
+is **0.29 ms per span** (`287.7 ms` total; `0.28 ms/span` at 10,000 spans, linear O(N) scaling;
+single-span gate latencies are `0.069 ms` to `0.235 ms`; detector throughput is `3.91` to
+`9.34 MB/s`). See [docs/performance.md](docs/performance.md) for the full tables, environment
+details, and reproduction command (`python benchmarks/run_benchmarks.py`).
 
 ## Accuracy
 
 On a held-out synthetic corpus of 2,000 positives and 2,000 hard negatives per detector kind
-(`evaluation/run_accuracy.py`), 7 of 10 detectors achieve 100% precision and recall;
-`high_entropy_secret` scores 97.51% precision / 100% recall, `aadhaar_vid` scores 80.00% precision
-/ 100% recall, and `money` scores 100% precision / 94.50% recall. These are synthetic-corpus
-results, not real-world accuracy guarantees. See [docs/accuracy.md](docs/accuracy.md) for the full
-table, sample false positives/negatives, limits, and reproduction command.
+(`evaluation/run_accuracy.py`), all 10 standard detectors achieve 100.00% precision and recall on
+supported formats; a separate `money_json_escaped` row measures raw `\uXXXX`-escaped JSON currency
+symbols as a known limit (0.00% recall). Because the corpus formats were written by the same author
+as the detectors, 100% reflects full format coverage, not adversarial robustness or real-world
+accuracy guarantees. See [docs/accuracy.md](docs/accuracy.md) for the full table, label sources,
+limits, and reproduction command.
 
 ## Limits
 

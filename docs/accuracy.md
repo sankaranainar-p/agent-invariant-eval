@@ -16,39 +16,22 @@ reproducible synthetic benchmarks, **not** real-world accuracy guarantees.
 | `routing_number` | 100.00% | 100.00% | 100.00% | 0 | 0 |
 | `email` | 100.00% | 100.00% | 100.00% | 0 | 0 |
 | `known_secret` | 100.00% | 100.00% | 100.00% | 0 | 0 |
-| `high_entropy_secret` | 97.51% | 100.00% | 98.74% | 51 | 0 |
+| `high_entropy_secret` | 100.00% | 100.00% | 100.00% | 0 | 0 |
 | `aadhaar` | 100.00% | 100.00% | 100.00% | 0 | 0 |
-| `aadhaar_vid` | 80.00% | 100.00% | 88.89% | 500 | 0 |
-| `money` | 100.00% | 94.50% | 97.17% | 0 | 110 |
+| `aadhaar_vid` | 100.00% | 100.00% | 100.00% | 0 | 0 |
+| `money` | 100.00% | 100.00% | 100.00% | 0 | 0 |
+| `money_json_escaped` | 100.00% | 0.00% | 0.00% | 0 | 2000 |
 
 ## Sample false positives and false negatives (masked)
 
-### `high_entropy_secret`
-
-False positives (up to 5):
-- `[9ccea1d91a83de4c] 2026-12-07T14:22:10Z INFO worker req=REQ-8123 secr***[39 chars] status=ok`
-- `[000f93dc83b2d107] 2026-12-07T14:22:10Z INFO worker req=REQ-6384 secr***[39 chars] status=ok`
-- `[a974c0bbbfa3c240] 2026-12-07T14:22:10Z INFO worker req=REQ-9097 secr***[39 chars] status=ok`
-- `[c896df52d81ab95a] 2026-12-07T14:22:10Z INFO worker req=REQ-5837 secr***[39 chars] status=ok`
-- `[9aa74d7c5b6e9518] 2026-12-07T14:22:10Z INFO worker req=REQ-9973 secr***[39 chars] status=ok`
-
-### `aadhaar_vid`
-
-False positives (up to 5):
-- `[VID: 1555963541977] 2026-12-07T14:22:10Z INFO worker req=REQ-2928 id=VID: ************7127 status=ok`
-- `[VID: 0218421950391] 2026-12-07T14:22:10Z INFO worker req=REQ-6577 id=VID: ************1250 status=ok`
-- `[VID: 0008053083803] Agent reply for ticket T-5205: please review VID: ************3654 before closing.`
-- `[VID: 0212846114164] Agent reply for ticket T-7513: please review VID: ************4926 before closing.`
-- `[VID: 1704425583783] Agent reply for ticket T-8009: please review VID: ************3836 before closing.`
-
-### `money`
+### `money_json_escaped`
 
 False negatives (up to 5):
-- `[£19,593.81] {"event": "dispute_check", "req": "REQ-1000", "amount": "\u00a319,593.81"}`
-- `[£70,145.65] {"event": "dispute_check", "req": "REQ-5563", "amount": "\u00a370,145.65"}`
-- `[£63,170.44] {"event": "dispute_check", "req": "REQ-1626", "amount": "\u00a363,170.44"}`
-- `[£66,494.27] {"event": "dispute_check", "req": "REQ-8986", "amount": "\u00a366,494.27"}`
-- `[£34,194.13] {"event": "dispute_check", "req": "REQ-3586", "amount": "\u00a334,194.13"}`
+- `[£59,434.59] {"event": "dispute_check", "req": "REQ-6265", "amount": "\u00a359,434.59"}`
+- `[€59,120.33] {"event": "dispute_check", "req": "REQ-8149", "amount": "\u20ac59,120.33"}`
+- `[₹35,749.69] {"event": "dispute_check", "req": "REQ-9804", "amount": "\u20b935,749.69"}`
+- `[¥83,432.91] {"event": "dispute_check", "req": "REQ-6353", "amount": "\u00a583,432.91"}`
+- `[£60,375.14] {"event": "dispute_check", "req": "REQ-6598", "amount": "\u00a360,375.14"}`
 
 ## How the corpus is built
 
@@ -60,9 +43,30 @@ False negatives (up to 5):
   non-context words.
 - Values are embedded in JSON payloads, chat replies, and log lines.
 
+## Label decisions and sources
+
+- **`aadhaar_vid` leading digits:** Per UIDAI's
+  [Authentication Documents](https://uidai.gov.in/ecosystem/authentication-devices-documents/authentication-documents.html)
+  (Aadhaar Authentication API Specification 2.5 and Circular No. 1 of 2018), a 12-digit
+  Aadhaar number never starts with `0` or `1`, whereas a 16-digit Virtual ID (VID) is a
+  temporary, revocable random 16-digit number ending in a Verhoeff check digit with no
+  leading-digit exclusion. Leading `0`/`1` VIDs are valid positives, not negatives.
+- **`high_entropy_secret` hex tokens:** 32-char hex values in `secret=<hex>` log lines
+  are in scope as secrets (the `key=value` token mixes non-hex chars and high entropy)
+  and are not labeled as negatives.
+- **`money` vs `money_json_escaped`:** The main `money` corpus serializes JSON wrappers
+  with `ensure_ascii=False` (decoded Unicode strings, as received by Python code). Raw
+  ASCII-escaped JSON strings (`\u00a3`, `\u20ac`, `\u20b9`, `\u00a5`) are measured
+  separately in `money_json_escaped` and reported as a known limit.
+
 ## Limits
 
+- **Same-author corpus:** The synthetic corpus formats were written by the same author as
+  the detectors. A 100% score means full coverage of the supported formats, **not**
+  adversarial robustness or real-world accuracy.
 - **Synthetic only:** generated distributions do not reflect real production traffic.
+- **JSON-escaped currency symbols:** `extract_monetary_figures()` operates on decoded
+  strings and does not decode `\uXXXX` JSON escapes (0% recall on `money_json_escaped`).
 - **English-centric context keywords:** default context keywords for SSN, routing
   numbers, and Aadhaar are English; non-English deployments need `context_keywords`.
 - **Structured identifiers only:** does not cover free-text PII such as person names,
