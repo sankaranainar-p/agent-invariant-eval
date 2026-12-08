@@ -2,18 +2,24 @@
 
 from __future__ import annotations
 
+import random
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 import mock_agent
 import pytest
 
 from agent_eval import (
     EvaluationSession,
+    InvariantRegistry,
     InvariantViolation,
     SimClock,
     Span,
     SpanKind,
+    SpanStatus,
+    Stage,
+    Trajectory,
     default_registry,
 )
 from agent_eval.benchmark import load_dataset
@@ -260,3 +266,232 @@ def test_rollup_token_patterns_byte_identical_and_incremental(mode: str) -> None
         return _normalize_report_json(session.report, span_order)
 
     assert _run(incremental=True) == _run(incremental=False)
+
+
+def _run_with_gate_trace(
+    workload: Any,
+    *,
+    incremental: bool,
+    registry: InvariantRegistry,
+    clock: SimClock,
+) -> tuple[bool, Stage | None, list[tuple[Stage, list[tuple[str, bool, str, dict[str, float]]]]]]:
+    """Run ``workload(session)`` and capture every gate's results."""
+    gate_trace: list[tuple[Stage, list[tuple[str, bool, str, dict[str, float]]]]] = []
+    orig_evaluate = registry.evaluate
+
+    def _recording_evaluate(
+        trajectory: Trajectory,
+        stage: Stage = Stage.OUTPUT,
+        *,
+        span: Span | None = None,
+    ) -> EvalReport:
+        report = orig_evaluate(trajectory, stage, span=span)
+        gate_trace.append(
+            (
+                stage,
+                [(r.invariant, r.passed, r.message, dict(r.metrics)) for r in report.results],
+            )
+        )
+        return report
+
+    with patch.object(registry, "evaluate", side_effect=_recording_evaluate):
+        if incremental:
+            session = EvaluationSession("diff", invariants=registry, clock=clock)
+        else:
+            with patch.object(Trajectory, "_enable_index", lambda self: None):
+                session = EvaluationSession("diff", invariants=registry, clock=clock)
+        try:
+            with session:
+                workload(session)
+        except InvariantViolation as exc:
+            return False, exc.report.blocked_at, gate_trace
+        assert session.report is not None
+        return session.report.passed, session.report.blocked_at, gate_trace
+
+
+def test_no_context_bloat_start_ns_tie_break_repro() -> None:
+    """Fixed repro: on equal start_ns, earlier recorded span (L1=698) is baseline in both paths."""
+
+    def _workload(session: EvaluationSession, clock: SimClock) -> None:
+        clock._now = 1_001_000_000
+        with session.agent("A"):
+            clock._now = 1_002_000_000
+            with session.tool("lookup", input={"id": 1}) as call:
+                call.set_output({"ok": True})
+            clock._now = 1_103_000_000
+            with session.llm("m") as llm1:
+                llm1.set_tokens(input_tokens=698, output_tokens=50)
+            # Same start_ns=1_103_000_000 for agent B and nested agent C.
+            with session.agent("B"):
+                with session.agent("C") as ag_c:
+                    child_in = 0
+                    child_out = 0
+                    for ts, tok in [
+                        (1_108_000_000, 100),
+                        (1_150_000_000, 100),
+                        (1_220_000_000, 100),
+                        (1_329_000_000, 100),
+                    ]:
+                        clock._now = ts
+                        with session.llm("m") as child_llm:
+                            child_llm.set_tokens(input_tokens=tok, output_tokens=10)
+                        child_in += tok
+                        child_out += 10
+                    # Rolled up over children with remainder 2843 (4.07x of 698 > 4.0x).
+                    ag_c.set_tokens(input_tokens=child_in + 2843, output_tokens=child_out + 20)
+        session.set_output("Done.")
+
+    def _run(incremental: bool) -> tuple[Any, ...]:
+        clock = SimClock(start_ns=1_000_000_000)
+        registry = default_registry(max_latency_ms=600_000, max_tokens=500_000)
+        return _run_with_gate_trace(
+            lambda s: _workload(s, clock),
+            incremental=incremental,
+            registry=registry,
+            clock=clock,
+        )
+
+    inc_passed, inc_blocked, inc_trace = _run(True)
+    full_passed, full_blocked, full_trace = _run(False)
+    assert inc_passed is False
+    assert inc_blocked is Stage.SPAN
+    assert (inc_passed, inc_blocked) == (full_passed, full_blocked)
+    assert inc_trace == full_trace
+
+
+def _execute_random_case(seed: int, session: EvaluationSession, clock: SimClock) -> None:
+    rng = random.Random(seed)
+    agent_names = ["alpha", "beta", "gamma", "delta"]
+    session.set_input({"message": f"case-{seed}"})
+
+    def _maybe_tick() -> None:
+        # Frequently return the exact same timestamp to stress start_ns tie-breaking.
+        if rng.random() < 0.45:
+            clock.advance(float(rng.choice([1, 2, 5, 10])))
+
+    def _emit_subtree(depth: int) -> tuple[int, int]:
+        """Emit a random nested subtree and return (child_in_sum, child_out_sum)."""
+        _maybe_tick()
+        kind = rng.choice(["agent", "llm", "tool"])
+        if depth >= 3:
+            kind = rng.choice(["llm", "tool"])
+
+        if kind == "tool":
+            with session.tool(
+                f"tool_{rng.randrange(3)}",
+                input={"k": rng.randrange(5)} if rng.random() < 0.5 else None,
+            ) as call:
+                _maybe_tick()
+                call.set_output({"ok": True})
+                if rng.random() < 0.1:
+                    call.span.status = SpanStatus.ERROR
+                    call.mark_handled()
+            return 0, 0
+
+        if kind == "llm":
+            with session.llm("model-x") as llm:
+                in_tok = rng.choice([0, 100, 300, 600, 1200, 2600])
+                out_tok = rng.choice([0, 20, 60, 150])
+                if rng.random() < 0.85:
+                    llm.set_tokens(input_tokens=in_tok, output_tokens=out_tok)
+                if rng.random() < 0.2:
+                    in_tok = rng.choice([0, 200, 700, 1500])
+                    out_tok = rng.choice([0, 30, 90])
+                    llm.set_tokens(input_tokens=in_tok, output_tokens=out_tok)
+                _maybe_tick()
+            return in_tok, out_tok
+
+        # Agent span with optional tokens before children, nested children, and roll-up after.
+        name = rng.choice(agent_names)
+        with session.agent(name) as ag:
+            pre_in = 0
+            pre_out = 0
+            if rng.random() < 0.35:
+                pre_in = rng.choice([0, 200, 600, 900])
+                pre_out = rng.choice([0, 25, 80])
+                ag.set_tokens(input_tokens=pre_in, output_tokens=pre_out)
+            sub_in = 0
+            sub_out = 0
+            n_children = rng.randint(0, 3)
+            for _ in range(n_children):
+                c_in, c_out = _emit_subtree(depth + 1)
+                sub_in += c_in
+                sub_out += c_out
+            mode = rng.choice(
+                ["none", "exact_rollup", "partial_rollup", "over_rollup_in", "over_rollup_out"]
+            )
+            if mode == "exact_rollup" and (sub_in or sub_out):
+                ag.set_tokens(input_tokens=sub_in, output_tokens=sub_out)
+                return sub_in, sub_out
+            if mode == "partial_rollup":
+                extra_in = rng.choice([100, 500, 2500])
+                extra_out = rng.choice([10, 50])
+                ag.set_tokens(input_tokens=sub_in + extra_in, output_tokens=sub_out + extra_out)
+                return sub_in + extra_in, sub_out + extra_out
+            if mode == "over_rollup_in" and sub_in > 0:
+                ag_in = max(0, sub_in - rng.randint(1, sub_in))
+                ag_out = sub_out + 20
+                ag.set_tokens(input_tokens=ag_in, output_tokens=ag_out)
+                return sub_in + ag_in, sub_out + ag_out
+            if mode == "over_rollup_out" and sub_out > 0:
+                ag_in = sub_in + 100
+                ag_out = max(0, sub_out - rng.randint(1, sub_out))
+                ag.set_tokens(input_tokens=ag_in, output_tokens=ag_out)
+                return sub_in + ag_in, sub_out + ag_out
+            return sub_in + pre_in, sub_out + pre_out
+
+    n_roots = rng.randint(1, 4)
+    for _ in range(n_roots):
+        _emit_subtree(0)
+
+    # Occasionally inject record_span with out-of-order start_ns or unknown parent.
+    special = rng.random()
+    if special < 0.08:
+        early_ns = max(1, clock() - 50_000_000)
+        session.record_span(
+            Span(
+                kind=SpanKind.LLM,
+                name="chat late_record",
+                model="model-x",
+                start_ns=early_ns,
+                end_ns=early_ns + 1_000_000,
+                input_tokens=rng.choice([400, 800, 2400]),
+                output_tokens=40,
+            )
+        )
+    elif special < 0.14:
+        now = clock()
+        session.record_span(
+            Span(
+                parent_id="deadbeefcafebabe",
+                kind=SpanKind.TOOL,
+                name="execute_tool orphan",
+                tool_name="orphan",
+                start_ns=now,
+                end_ns=now + 1_000_000,
+            )
+        )
+
+    session.set_output("Completed.")
+
+
+def test_randomized_differential_every_gate_2000_cases() -> None:
+    """2,000 randomized trajectories produce identical gate-by-gate results with/without index."""
+    num_cases = 2_000
+    for seed in range(num_cases):
+        def _run(incremental: bool, s: int = seed) -> tuple[Any, ...]:
+            clock = SimClock(start_ns=1_000_000_000)
+            registry = default_registry(max_latency_ms=600_000, max_tokens=20_000)
+            return _run_with_gate_trace(
+                lambda sess: _execute_random_case(s, sess, clock),
+                incremental=incremental,
+                registry=registry,
+                clock=clock,
+            )
+
+        inc_passed, inc_blocked, inc_trace = _run(True)
+        full_passed, full_blocked, full_trace = _run(False)
+        assert (inc_passed, inc_blocked) == (full_passed, full_blocked), (
+            f"outcome mismatch seed={seed}"
+        )
+        assert inc_trace == full_trace, f"gate trace mismatch seed={seed}"

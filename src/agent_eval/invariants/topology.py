@@ -196,9 +196,11 @@ class NoContextBloat(BaseInvariant):
     Fails when the peak is more than ``max_growth_factor`` times the baseline,
     or when cumulative input tokens exceed ``max_cumulative_input_tokens``.
 
-    The baseline is the first step, but never less than
-    ``min_baseline_tokens``. Without that floor a 50 token intent router
-    followed by a normal 300 token prompt would read as 6x growth.
+    The baseline is the first step ordered by ``(start_ns, insertion index in
+    trajectory.spans)``, but never less than ``min_baseline_tokens``. On equal
+    start times, the earlier recorded span is the baseline. Without that floor
+    a 50 token intent router followed by a normal 300 token prompt would read as
+    6x growth.
     """
 
     name: ClassVar[str] = "no_context_bloat"
@@ -244,13 +246,14 @@ class NoContextBloat(BaseInvariant):
                         growth_factor=round(growth, 3),
                         baseline_tokens=float(baseline),
                     )
+        insertion_index = {span.span_id: idx for idx, span in enumerate(trajectory.spans)}
         steps = sorted(
             (
                 (span, input_tokens)
                 for span, input_tokens, _ in trajectory.token_attribution()
                 if span.kind in (SpanKind.AGENT, SpanKind.LLM) and input_tokens > 0
             ),
-            key=lambda row: row[0].start_ns,
+            key=lambda row: (row[0].start_ns, insertion_index.get(row[0].span_id, -1)),
         )
         series = [tokens for _, tokens in steps]
         cumulative = sum(series)

@@ -109,8 +109,7 @@ class _TrajectoryIndex:
     dag_valid: bool = True
     seen_ids: set[str] = field(default_factory=set)
     parent_of: dict[str, str | None] = field(default_factory=dict)
-    depth_of: dict[str, int] = field(default_factory=dict)
-    bloat_meta: dict[str, tuple[int, int, int]] = field(default_factory=dict)
+    bloat_meta: dict[str, tuple[int, int]] = field(default_factory=dict)
     last_start_ns: int | None = None
     min_start_ns: int | None = None
     max_end_ns: int = 0
@@ -133,7 +132,7 @@ class _TrajectoryIndex:
     total_output_tokens: int = 0
     bloat_active: dict[str, int] = field(default_factory=dict)
     bloat_cumulative: int = 0
-    bloat_min_start_heap: list[tuple[int, int, int, str]] = field(default_factory=list)
+    bloat_min_start_heap: list[tuple[int, int, str]] = field(default_factory=list)
     bloat_max_heap: list[tuple[int, str]] = field(default_factory=list)
 
     def _set_bloat_input(self, span_id: str, new_in: int) -> None:
@@ -147,8 +146,8 @@ class _TrajectoryIndex:
         if new_in > 0:
             self.bloat_active[span_id] = new_in
             if old_in == 0:
-                start_ns, neg_depth, order_idx = meta
-                heapq.heappush(self.bloat_min_start_heap, (start_ns, neg_depth, order_idx, span_id))
+                start_ns, order_idx = meta
+                heapq.heappush(self.bloat_min_start_heap, (start_ns, order_idx, span_id))
             heapq.heappush(self.bloat_max_heap, (-new_in, span_id))
         else:
             self.bloat_active.pop(span_id, None)
@@ -159,7 +158,7 @@ class _TrajectoryIndex:
         if count == 0:
             return 0, 0, 0, 0
         while self.bloat_min_start_heap:
-            _, _, _, sid = self.bloat_min_start_heap[0]
+            _, _, sid = self.bloat_min_start_heap[0]
             if sid in self.bloat_active:
                 first_input = self.bloat_active[sid]
                 break
@@ -258,10 +257,8 @@ class _TrajectoryIndex:
         else:
             self.seen_ids.add(span.span_id)
             self.parent_of[span.span_id] = span.parent_id
-            depth = (self.depth_of[span.parent_id] + 1) if span.parent_id is not None else 0
-            self.depth_of[span.span_id] = depth
             if span.kind in (SpanKind.AGENT, SpanKind.LLM):
-                self.bloat_meta[span.span_id] = (span.start_ns, -depth, order_idx)
+                self.bloat_meta[span.span_id] = (span.start_ns, order_idx)
 
         if span.kind is SpanKind.TOOL:
             self.tool_count += 1
