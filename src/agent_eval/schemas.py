@@ -8,6 +8,7 @@ contain cycles, which is exactly what the topology invariants look for.
 
 from __future__ import annotations
 
+import heapq
 import uuid
 from collections import Counter
 from dataclasses import dataclass, field
@@ -108,6 +109,8 @@ class _TrajectoryIndex:
     dag_valid: bool = True
     seen_ids: set[str] = field(default_factory=set)
     parent_of: dict[str, str | None] = field(default_factory=dict)
+    depth_of: dict[str, int] = field(default_factory=dict)
+    bloat_meta: dict[str, tuple[int, int, int]] = field(default_factory=dict)
     last_start_ns: int | None = None
     min_start_ns: int | None = None
     max_end_ns: int = 0
@@ -122,56 +125,120 @@ class _TrajectoryIndex:
     cyclic: bool = False
     cyclic_dirty: bool = False
     tokens_dirty: bool = False
-    token_spans: dict[str, tuple[int, int]] = field(default_factory=dict)
-    has_token_descendant: set[str] = field(default_factory=set)
+    raw_tokens: dict[str, tuple[int, int]] = field(default_factory=dict)
+    below_tokens: dict[str, tuple[int, int]] = field(default_factory=dict)
+    own_tokens: dict[str, tuple[int, int]] = field(default_factory=dict)
+    sub_tokens: dict[str, tuple[int, int]] = field(default_factory=dict)
     total_input_tokens: int = 0
     total_output_tokens: int = 0
-    bloat_count: int = 0
-    bloat_first_input: int = 0
-    bloat_max_input: int = 0
-    bloat_cumulative_input: int = 0
-    bloat_last_start_ns: int | None = None
+    bloat_active: dict[str, int] = field(default_factory=dict)
+    bloat_cumulative: int = 0
+    bloat_min_start_heap: list[tuple[int, int, int, str]] = field(default_factory=list)
+    bloat_max_heap: list[tuple[int, str]] = field(default_factory=list)
+
+    def _set_bloat_input(self, span_id: str, new_in: int) -> None:
+        meta = self.bloat_meta.get(span_id)
+        if meta is None:
+            return
+        old_in = self.bloat_active.get(span_id, 0)
+        if new_in == old_in:
+            return
+        self.bloat_cumulative += new_in - old_in
+        if new_in > 0:
+            self.bloat_active[span_id] = new_in
+            if old_in == 0:
+                start_ns, neg_depth, order_idx = meta
+                heapq.heappush(self.bloat_min_start_heap, (start_ns, neg_depth, order_idx, span_id))
+            heapq.heappush(self.bloat_max_heap, (-new_in, span_id))
+        else:
+            self.bloat_active.pop(span_id, None)
+
+    def bloat_stats(self) -> tuple[int, int, int, int]:
+        """Return ``(count, first_input, max_input, cumulative_input)`` in O(1) amortized."""
+        count = len(self.bloat_active)
+        if count == 0:
+            return 0, 0, 0, 0
+        while self.bloat_min_start_heap:
+            _, _, _, sid = self.bloat_min_start_heap[0]
+            if sid in self.bloat_active:
+                first_input = self.bloat_active[sid]
+                break
+            heapq.heappop(self.bloat_min_start_heap)
+        else:
+            first_input = 0
+        while self.bloat_max_heap:
+            neg_val, sid = self.bloat_max_heap[0]
+            if self.bloat_active.get(sid) == -neg_val:
+                max_input = -neg_val
+                break
+            heapq.heappop(self.bloat_max_heap)
+        else:
+            max_input = 0
+        return count, first_input, max_input, self.bloat_cumulative
 
     def _update_tokens(self, span: Span) -> None:
         if self.tokens_dirty:
             return
-        prev = self.token_spans.get(span.span_id, (0, 0))
-        cur = (span.input_tokens, span.output_tokens)
-        if cur == prev:
+        sid = span.span_id
+        cur_raw = (span.input_tokens, span.output_tokens)
+        prev_raw = self.raw_tokens.get(sid, (0, 0))
+        if cur_raw == prev_raw:
             return
-        if span.span_id in self.token_spans:
-            self.tokens_dirty = True
-            return
-        if span.span_id in self.has_token_descendant:
-            self.tokens_dirty = True
-            return
-        parent = span.parent_id
-        while parent is not None:
-            if parent in self.token_spans:
-                self.tokens_dirty = True
-                return
-            if parent in self.has_token_descendant:
+        if cur_raw == (0, 0):
+            self.raw_tokens.pop(sid, None)
+        else:
+            self.raw_tokens[sid] = cur_raw
+
+        cur: str | None = sid
+        while cur is not None:
+            r_in, r_out = self.raw_tokens.get(cur, (0, 0))
+            b_in, b_out = self.below_tokens.get(cur, (0, 0))
+            if (b_in or b_out) and r_in >= b_in and r_out >= b_out:
+                new_own_in = r_in - b_in
+                new_own_out = r_out - b_out
+            else:
+                new_own_in = r_in
+                new_own_out = r_out
+            new_sub_in = b_in + new_own_in
+            new_sub_out = b_out + new_own_out
+
+            old_own_in, old_own_out = self.own_tokens.get(cur, (0, 0))
+            d_own_in = new_own_in - old_own_in
+            d_own_out = new_own_out - old_own_out
+            if d_own_in or d_own_out:
+                if new_own_in or new_own_out:
+                    self.own_tokens[cur] = (new_own_in, new_own_out)
+                else:
+                    self.own_tokens.pop(cur, None)
+                self.total_input_tokens += d_own_in
+                self.total_output_tokens += d_own_out
+                if d_own_in:
+                    self._set_bloat_input(cur, new_own_in)
+
+            old_sub_in, old_sub_out = self.sub_tokens.get(cur, (0, 0))
+            d_sub_in = new_sub_in - old_sub_in
+            d_sub_out = new_sub_out - old_sub_out
+            if d_sub_in == 0 and d_sub_out == 0:
                 break
-            self.has_token_descendant.add(parent)
-            parent = self.parent_of.get(parent)
-        self.token_spans[span.span_id] = cur
-        self.total_input_tokens += cur[0]
-        self.total_output_tokens += cur[1]
-        if span.kind in (SpanKind.AGENT, SpanKind.LLM) and cur[0] > 0:
-            if self.bloat_last_start_ns is not None and span.start_ns < self.bloat_last_start_ns:
-                self.tokens_dirty = True
-                return
-            if self.bloat_count == 0:
-                self.bloat_first_input = cur[0]
-            self.bloat_count += 1
-            self.bloat_cumulative_input += cur[0]
-            if cur[0] > self.bloat_max_input:
-                self.bloat_max_input = cur[0]
-            self.bloat_last_start_ns = span.start_ns
+            if new_sub_in or new_sub_out:
+                self.sub_tokens[cur] = (new_sub_in, new_sub_out)
+            else:
+                self.sub_tokens.pop(cur, None)
+            parent = self.parent_of.get(cur)
+            if parent is not None:
+                pb_in, pb_out = self.below_tokens.get(parent, (0, 0))
+                nb_in = pb_in + d_sub_in
+                nb_out = pb_out + d_sub_out
+                if nb_in or nb_out:
+                    self.below_tokens[parent] = (nb_in, nb_out)
+                else:
+                    self.below_tokens.pop(parent, None)
+            cur = parent
 
     def append(self, span: Span) -> None:
         if not self.valid:
             return
+        order_idx = self.indexed_count
         self.indexed_count += 1
         if self.last_start_ns is not None and span.start_ns < self.last_start_ns:
             self.valid = False
@@ -191,6 +258,10 @@ class _TrajectoryIndex:
         else:
             self.seen_ids.add(span.span_id)
             self.parent_of[span.span_id] = span.parent_id
+            depth = (self.depth_of[span.parent_id] + 1) if span.parent_id is not None else 0
+            self.depth_of[span.span_id] = depth
+            if span.kind in (SpanKind.AGENT, SpanKind.LLM):
+                self.bloat_meta[span.span_id] = (span.start_ns, -depth, order_idx)
 
         if span.kind is SpanKind.TOOL:
             self.tool_count += 1

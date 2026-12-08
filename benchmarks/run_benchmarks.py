@@ -84,8 +84,7 @@ def _synthetic_text(target_bytes: int) -> str:
 def bench_span_scaling() -> list[dict[str, Any]]:
     """Measure total and per-span overhead with default_registry() at 100, 1,000, and 10,000."""
     results: list[dict[str, Any]] = []
-    # Fewer repetitions for 10,000 spans because structural checks are O(N^2) in span count.
-    configs = [(100, 9), (1_000, 5), (10_000, 2)]
+    configs = [(100, 9), (1_000, 5), (10_000, 3)]
     for count, reps in configs:
         reg = default_registry(max_latency_ms=3_600_000, max_tokens=10_000_000)
         totals: list[float] = []
@@ -95,6 +94,47 @@ def bench_span_scaling() -> list[dict[str, Any]]:
                 session.set_input({"message": "Check order TXN-1001"})
                 for i in range(count):
                     with session.tool(f"ledger.step_{i % 5}", input={"idx": i}) as call:
+                        call.set_output({"amount": 42.50, "ok": True})
+                session.set_output("Confirmed amount $42.50.")
+            totals.append(time.perf_counter() - t0)
+        st = _stats_ms(totals)
+        per_span_med = st["median_ms"] / count
+        per_span_p95 = st["p95_ms"] / count
+        results.append(
+            {
+                "spans": count,
+                "runs": reps,
+                "total_median_ms": round(st["median_ms"], 3),
+                "total_p95_ms": round(st["p95_ms"], 3),
+                "per_span_median_ms": round(per_span_med, 4),
+                "per_span_p95_ms": round(per_span_p95, 4),
+            }
+        )
+    return results
+
+
+def bench_agent_rollup_scaling() -> list[dict[str, Any]]:
+    """Measure overhead at 100, 1,000, and 10,000 spans with agent(llm + tool) token roll-up."""
+    results: list[dict[str, Any]] = []
+    configs = [(100, 9), (1_000, 5), (10_000, 3)]
+    for count, reps in configs:
+        reg = default_registry(max_latency_ms=3_600_000, max_tokens=50_000_000)
+        groups = count // 3
+        remainder = count % 3
+        totals: list[float] = []
+        for _ in range(reps):
+            t0 = time.perf_counter()
+            with EvaluationSession("bench_rollup", invariants=reg, enforce=True) as session:
+                session.set_input({"message": "Check order TXN-1001"})
+                for i in range(groups):
+                    with session.agent("worker") as ag:
+                        with session.llm("model-a") as llm:
+                            llm.set_tokens(input_tokens=500, output_tokens=50)
+                        with session.tool(f"ledger.step_{i % 5}", input={"idx": i}) as call:
+                            call.set_output({"amount": 42.50, "ok": True})
+                        ag.set_tokens(input_tokens=500, output_tokens=50)
+                for i in range(remainder):
+                    with session.tool(f"ledger.tail_{i}", input={"idx": i}) as call:
                         call.set_output({"amount": 42.50, "ok": True})
                 session.set_output("Confirmed amount $42.50.")
             totals.append(time.perf_counter() - t0)
@@ -223,13 +263,27 @@ def render_markdown(data: dict[str, Any]) -> str:
         f"- CPU: `{env['cpu']}`",
         f"- CPU count: `{env['cpu_count']}`",
         "",
-        "## 1. Span scaling (`default_registry()`)",
+        "## 1a. Tool span scaling (`default_registry()`)",
         "",
         "| Tool spans | Runs | Total median (ms) | Total p95 (ms) "
         "| Overhead/span median (ms) | Overhead/span p95 (ms) |",
         "|---:|---:|---:|---:|---:|---:|",
     ]
     for r in data["span_scaling"]:
+        lines.append(
+            f"| {r['spans']:,} | {r['runs']} | {r['total_median_ms']:.3f} | "
+            f"{r['total_p95_ms']:.3f} | {r['per_span_median_ms']:.4f} "
+            f"| {r['per_span_p95_ms']:.4f} |"
+        )
+    lines += [
+        "",
+        "## 1b. Agent roll-up scaling (`agent > llm(tokens) + tool`, agent rolled-up)",
+        "",
+        "| Total spans | Runs | Total median (ms) | Total p95 (ms) "
+        "| Overhead/span median (ms) | Overhead/span p95 (ms) |",
+        "|---:|---:|---:|---:|---:|---:|",
+    ]
+    for r in data["agent_rollup_scaling"]:
         lines.append(
             f"| {r['spans']:,} | {r['runs']} | {r['total_median_ms']:.3f} | "
             f"{r['total_p95_ms']:.3f} | {r['per_span_median_ms']:.4f} "
@@ -306,6 +360,7 @@ def main() -> None:
     data: dict[str, Any] = {
         "environment": env,
         "span_scaling": bench_span_scaling(),
+        "agent_rollup_scaling": bench_agent_rollup_scaling(),
         "gates": bench_gates(),
         "detectors": bench_detectors(),
         "policy_fingerprint": bench_policy_fingerprint(),
@@ -320,16 +375,21 @@ def main() -> None:
         args.markdown.write_text(md, encoding="utf-8")
 
     if args.max_scaling_ratio is not None:
-        by_n = {row["spans"]: row["per_span_median_ms"] for row in data["span_scaling"]}
-        ratio = by_n[10_000] / by_n[100]
-        print(
-            f"Scaling ratio (10,000 / 100 per-span median): {ratio:.2f}x "
-            f"(limit {args.max_scaling_ratio:.2f}x)"
-        )
-        if ratio > args.max_scaling_ratio:
-            raise SystemExit(
-                f"Non-linear span scaling detected: {ratio:.2f}x > {args.max_scaling_ratio:.2f}x"
+        for label, key in [
+            ("tool spans", "span_scaling"),
+            ("agent roll-up", "agent_rollup_scaling"),
+        ]:
+            by_n = {row["spans"]: row["per_span_median_ms"] for row in data[key]}
+            ratio = by_n[10_000] / by_n[100]
+            print(
+                f"Scaling ratio [{label}] (10,000 / 100 per-span median): {ratio:.2f}x "
+                f"(limit {args.max_scaling_ratio:.2f}x)"
             )
+            if ratio > args.max_scaling_ratio:
+                raise SystemExit(
+                    f"Non-linear span scaling [{label}]: "
+                    f"{ratio:.2f}x > {args.max_scaling_ratio:.2f}x"
+                )
 
 
 if __name__ == "__main__":

@@ -165,3 +165,98 @@ def test_rollup_and_dag_edge_cases_byte_identical() -> None:
         raise AssertionError("expected DAG violation")
 
     assert _run_unknown_parent(incremental=True) == _run_unknown_parent(incremental=False)
+
+
+@pytest.mark.parametrize(
+    "mode",
+    [
+        "exact_rollup",
+        "partial_rollup",
+        "over_rollup_input_smaller",
+        "over_rollup_output_smaller",
+        "reset_tokens_up_down_zero",
+        "multilevel_rollup",
+        "zero_ms_tie_partial_rollup",
+    ],
+)
+def test_rollup_token_patterns_byte_identical_and_incremental(mode: str) -> None:
+    """Every roll-up and re-set token pattern stays incremental and byte-identical."""
+
+    def _run(*, incremental: bool) -> str:
+        clock = SimClock(start_ns=1_000_000_000)
+        registry = default_registry(max_latency_ms=600_000, max_tokens=500_000)
+        session = EvaluationSession(f"tok_{mode}", invariants=registry, clock=clock)
+        if not incremental:
+            session.trajectory._index = None
+        with session:
+            if mode == "exact_rollup":
+                for i in range(15):
+                    clock.advance(1.0)
+                    with session.agent("worker") as ag:
+                        with session.llm("model-a") as llm:
+                            llm.set_tokens(input_tokens=500, output_tokens=50)
+                        with session.tool("ledger.get", input={"i": i}) as call:
+                            call.set_output({"amount": 42.50})
+                        ag.set_tokens(input_tokens=500, output_tokens=50)
+            elif mode == "partial_rollup":
+                with session.agent("worker") as ag:
+                    clock.advance(1.0)
+                    with session.llm("model-a") as llm:
+                        llm.set_tokens(input_tokens=400, output_tokens=40)
+                    ag.set_tokens(input_tokens=650, output_tokens=90)
+                clock.advance(1.0)
+                with session.agent("worker") as ag2:
+                    clock.advance(1.0)
+                    with session.llm("model-a") as llm2:
+                        llm2.set_tokens(input_tokens=800, output_tokens=60)
+                    ag2.set_tokens(input_tokens=900, output_tokens=80)
+            elif mode == "over_rollup_input_smaller":
+                with session.agent("worker") as ag:
+                    clock.advance(1.0)
+                    with session.llm("model-a") as llm:
+                        llm.set_tokens(input_tokens=500, output_tokens=50)
+                    # Parent input < child input => cannot be a roll-up; both counted in full.
+                    ag.set_tokens(input_tokens=400, output_tokens=100)
+            elif mode == "over_rollup_output_smaller":
+                with session.agent("worker") as ag:
+                    clock.advance(1.0)
+                    with session.llm("model-a") as llm:
+                        llm.set_tokens(input_tokens=500, output_tokens=100)
+                    # Parent output < child output => cannot be a roll-up; both counted in full.
+                    ag.set_tokens(input_tokens=700, output_tokens=40)
+            elif mode == "reset_tokens_up_down_zero":
+                with session.agent("worker") as ag:
+                    ag.set_tokens(input_tokens=600, output_tokens=50)
+                    with session.llm("model-a") as llm:
+                        llm.set_tokens(input_tokens=500, output_tokens=40)
+                        llm.set_tokens(input_tokens=800, output_tokens=80)
+                        llm.set_tokens(input_tokens=300, output_tokens=20)
+                    ag.set_tokens(input_tokens=900, output_tokens=100)
+                    ag.set_tokens(input_tokens=300, output_tokens=20)
+                    ag.set_tokens(input_tokens=0, output_tokens=0)
+            elif mode == "multilevel_rollup":
+                with session.agent("root") as root:
+                    clock.advance(1.0)
+                    with session.agent("child") as child:
+                        clock.advance(1.0)
+                        with session.llm("model-a") as llm:
+                            llm.set_tokens(input_tokens=450, output_tokens=45)
+                        child.set_tokens(input_tokens=500, output_tokens=55)
+                    root.set_tokens(input_tokens=500, output_tokens=55)
+            elif mode == "zero_ms_tie_partial_rollup":
+                # Do NOT advance clock: parent and child share the exact same start_ns.
+                with session.agent("worker") as ag:
+                    with session.llm("model-a") as llm:
+                        llm.set_tokens(input_tokens=600, output_tokens=40)
+                    ag.set_tokens(input_tokens=900, output_tokens=70)
+            session.set_output("Confirmed.")
+        if incremental:
+            idx = session.trajectory._index
+            assert idx is not None
+            assert idx.valid
+            assert not idx.tokens_dirty
+        assert session.report is not None
+        span_order = [s.span_id for s in session.trajectory.spans]
+        return _normalize_report_json(session.report, span_order)
+
+    assert _run(incremental=True) == _run(incremental=False)

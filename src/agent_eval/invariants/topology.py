@@ -225,15 +225,15 @@ class NoContextBloat(BaseInvariant):
         if stage is Stage.SPAN and trajectory._incremental_ready():
             idx = trajectory._index
             if idx is not None and not idx.tokens_dirty:
-                cumulative = idx.bloat_cumulative_input
+                count, first_input, max_input, cumulative = idx.bloat_stats()
                 baseline = (
-                    max(idx.bloat_first_input, self.min_baseline_tokens)
-                    if idx.bloat_count
+                    max(first_input, self.min_baseline_tokens)
+                    if count
                     else self.min_baseline_tokens
                 )
-                growth = (idx.bloat_max_input / baseline) if idx.bloat_count else 0.0
+                growth = (max_input / baseline) if count else 0.0
                 limit = self.max_cumulative_input_tokens
-                violated = (idx.bloat_count >= 2 and growth > self.max_growth_factor) or (
+                violated = (count >= 2 and growth > self.max_growth_factor) or (
                     limit is not None and cumulative > limit
                 )
                 if not violated:
