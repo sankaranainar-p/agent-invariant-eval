@@ -2,6 +2,52 @@
 
 ## Unreleased
 
+## 0.6.2 (2026-12-08)
+
+### Performance
+
+* Linear O(N) span boundary scaling: added an internal incremental `_TrajectoryIndex` on
+  `Trajectory` (with automatic fallback to full recomputation on external mutation, out-of-order
+  timestamps, DAG errors, or parent/child token roll-up overlap) and O(1) span-boundary fast paths
+  in `ValidSpanDAG`, `NoRoutingLoops`, `NoContextBloat`, and `SLABounds` while preserving full
+  final-pass checks at `Stage.OUTPUT`. On GitHub Actions `ubuntu-latest`, median overhead at
+  10,000 tool spans dropped from `30.52 ms/span` (`305.2 s` total) to `0.2837 ms/span` (`2.84 s`
+  total), a `107.6x` speedup (`1.01x` scaling ratio vs 100 spans).
+* Added reproducible performance benchmarks (`benchmarks/run_benchmarks.py`), CI `benchmarks` job
+  with a `<= 3.0x` linear scaling gate (`--max-scaling-ratio 3.0`), and published results in
+  `docs/performance.md`.
+
+### Verification and Quality
+
+* Synthetic detector accuracy evaluation: added `evaluation/corpus.py`,
+  `evaluation/run_accuracy.py`, `evaluation/baseline.json`, CI `accuracy` regression gate, and
+  `docs/accuracy.md` with primary-source label citations (UIDAI Authentication API 2.5 / Circular
+  No. 1 of 2018), same-author disclosure, and a separate `money_json_escaped` known-limit row.
+* Real OpenTelemetry Collector integration test: added `tests/otel/collector-config.yaml`,
+  `tests/otel/verify_collector.py`, and CI `otel-collector` job verifying OTLP HTTP export against
+  digest-pinned `otel/opentelemetry-collector-contrib:0.166.0`.
+* Continuous fuzzing: added Atheris detector fuzz target (`fuzz/fuzz_detectors.py`), hash-pinned
+  `requirements/fuzz.txt`, and `.github/workflows/fuzz.yml` running 60 seconds on push to `main`
+  and weekly schedule.
+* Incremental equivalence tests: added `tests/test_incremental_equivalence.py` verifying
+  byte-identical reports with and without incremental indexing across all 40 payment dispute
+  fixtures, 2,000-span runs with planted violations, and roll-up/DAG edge cases.
+
+### Documentation and Release
+
+* Published MkDocs Material documentation site with auto-generated API reference (`mkdocstrings`)
+  at https://sankaranainar-p.github.io/agent-invariant-eval/, built with `mkdocs build --strict` in
+  CI and deployed via `.github/workflows/docs.yml`, with `tests/test_docs_examples.py` executing
+  every Python code block in `docs/*.md`.
+* Release workflow: `.github/workflows/release.yml` now extracts release notes directly from
+  `CHANGELOG.md` with an `## Upgrade` section, creates a draft release with all assets, and
+  publishes it via `gh release edit --draft=false` for GitHub immutable-release compatibility.
+
+### Behavior changes
+
+* None. Public API and verdicts are unchanged (verified byte-identical by
+  `tests/test_incremental_equivalence.py`).
+
 ## 0.6.1 (2026-12-07)
 
 ### Security
