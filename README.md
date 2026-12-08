@@ -615,6 +615,14 @@ run reproducible.
 `run_eval.py` shows the input gate, the output gate through `@evaluate_agent`, a mid run block
 on a routing loop, the frontier table, and the span export to `out/otel_spans.jsonl`.
 
+## Performance
+
+With `default_registry()`, median overhead at 1,000 tool spans is **0.83 ms per span** (`831.9 ms`
+total; single-span gate latencies are `0.015 ms` to `0.056 ms`; detector throughput is `12.4` to
+`30.5 MB/s`). Note that session overhead scales quadratically with span count because structural
+invariants walk the span list at each span boundary. See [docs/performance.md](docs/performance.md)
+for the full tables, environment details, and reproduction command (`python benchmarks/run_benchmarks.py`).
+
 ## Limits
 
 * **Cooperative SLA.** Budgets are checked at span boundaries. A call that is still running is
