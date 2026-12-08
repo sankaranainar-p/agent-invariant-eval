@@ -620,11 +620,12 @@ on a routing loop, the frontier table, and the span export to `out/otel_spans.js
 
 ## Performance
 
-With `default_registry()`, median overhead at 1,000 tool spans on GitHub Actions `ubuntu-latest`
-is **0.29 ms per span** (`287.7 ms` total; `0.28 ms/span` at 10,000 spans, linear O(N) scaling;
-single-span gate latencies are `0.069 ms` to `0.235 ms`; detector throughput is `3.91` to
-`9.34 MB/s`). See [docs/performance.md](docs/performance.md) for the full tables, environment
-details, and reproduction command (`python benchmarks/run_benchmarks.py`).
+With `default_registry()` on GitHub Actions `ubuntu-latest`, median overhead at 1,000 spans is
+**0.16 ms/span** for tool spans (`157.7 ms` total; `0.16 ms/span` at 10,000 spans, `1.02x` ratio)
+and **0.10 ms/span** for `agent > llm(tokens) + tool` roll-up runs (`98.4 ms` total; `0.11 ms/span`
+at 10,000 spans, `1.05x` ratio). Single-span gate latencies are `0.038 ms` to `0.140 ms` and
+detector throughput is `6.5` to `13.6 MB/s`. See [docs/performance.md](docs/performance.md) for
+the full tables, environment details, and reproduction command (`python benchmarks/run_benchmarks.py`).
 
 ## Accuracy
 
@@ -660,10 +661,13 @@ limits, and reproduction command.
   the parent, but do not mix the two under one parent.
 * **Passthrough streaming is not fail closed.** See the streaming table.
 * **Threads.** Context local span parents cover asyncio. Plain threads need `parent_id`.
-* **Cost of checks.** Both payload scanning and structural checks (DAG, routing, context bloat,
-  SLA budgets) are O(1) per span boundary during a session and O(N) overall, followed by a single
-  full pass at output finalization. See [docs/performance.md](docs/performance.md) for measured
-  numbers from 100 to 10,000 spans.
+* **Cost of checks.** Payload scanning and structural checks (DAG, routing, context bloat, SLA
+  budgets, and rolled-up token attribution) stay linear during a session (`0.16 ms/span` for tool
+  spans and `0.10 ms/span` for `agent > llm + tool` roll-ups up to 10,000 spans on CI runners),
+  followed by one full pass at output finalization. Incremental indexing falls back to full
+  recomputation when spans are recorded out of `start_ns` order, reference unknown or duplicate
+  parents, or when `trajectory.spans` or span fields are mutated directly outside `SpanScope`.
+  See [docs/performance.md](docs/performance.md).
 * **Simulated benchmark numbers.** The bundled example uses fictional models, prices and
   latencies. Plug in a real runner for real numbers.
 
