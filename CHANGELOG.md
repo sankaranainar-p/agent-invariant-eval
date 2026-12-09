@@ -55,6 +55,8 @@
 
 ## 0.6.2 (2026-12-08)
 
+Tagged, not published; superseded by 0.6.3.
+
 ### Performance
 
 * Linear O(N) span boundary scaling: added an internal incremental `_TrajectoryIndex` on
