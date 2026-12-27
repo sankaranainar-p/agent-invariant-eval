@@ -163,6 +163,7 @@ BUILTIN_PII_KINDS: frozenset[str] = frozenset(
         "routing_number",
         "aadhaar",
         "aadhaar_vid",
+        "iban",
         "email",
         "known_secret",
         "high_entropy_secret",
@@ -242,6 +243,91 @@ def aba_checksum_valid(digits: str) -> bool:
     d = [int(c) for c in digits]
     total = 3 * (d[0] + d[3] + d[6]) + 7 * (d[1] + d[4] + d[7]) + (d[2] + d[5] + d[8])
     return total % 10 == 0 and digits != "000000000"
+
+
+# Official ISO 13616 IBAN lengths by two-letter country code.
+_IBAN_LENGTHS: dict[str, int] = {
+    "AD": 24, "AE": 23, "AL": 28, "AT": 20, "AZ": 28, "BA": 20, "BE": 16,
+    "BG": 22, "BH": 22, "BI": 27, "BR": 29, "BY": 28, "CH": 21, "CR": 22,
+    "CY": 28, "CZ": 24, "DE": 22, "DJ": 27, "DK": 18, "DO": 28, "EE": 20,
+    "EG": 29, "ES": 24, "FI": 18, "FK": 18, "FO": 18, "FR": 27, "GB": 22,
+    "GE": 22, "GI": 23, "GL": 18, "GR": 27, "GT": 28, "HR": 21, "HU": 28,
+    "IE": 22, "IL": 23, "IQ": 23, "IS": 26, "IT": 27, "JO": 30, "KW": 30,
+    "KZ": 20, "LB": 28, "LC": 32, "LI": 21, "LT": 20, "LU": 20, "LV": 21,
+    "LY": 25, "MC": 27, "MD": 24, "ME": 22, "MK": 19, "MN": 20, "MR": 27,
+    "MT": 31, "MU": 30, "NI": 28, "NL": 18, "NO": 15, "OM": 23, "PK": 24,
+    "PL": 28, "PS": 29, "PT": 25, "QA": 29, "RO": 24, "RS": 22, "RU": 33,
+    "SA": 24, "SC": 31, "SD": 18, "SE": 24, "SI": 19, "SK": 24, "SM": 27,
+    "SO": 23, "ST": 25, "SV": 28, "TL": 23, "TN": 24, "TR": 26, "UA": 29,
+    "VA": 22, "VG": 24, "XK": 20, "YE": 30,
+}
+_IBAN_PREFIX = re.compile(r"(?<![A-Za-z0-9])([A-Za-z]{2}\d{2})")
+
+
+def iban_valid(iban: str) -> bool:
+    """ISO 13616 IBAN check: known country length and MOD-97-10 checksum."""
+    compact = re.sub(r"[ -]", "", iban).upper()
+    if len(compact) < 15 or not compact.isascii():
+        return False
+    country = compact[:2]
+    expected_len = _IBAN_LENGTHS.get(country)
+    if expected_len is None or len(compact) != expected_len:
+        return False
+    if not (compact[2:4].isdigit() and compact[4:].isalnum()):
+        return False
+    rearranged = compact[4:] + compact[:4]
+    expanded = "".join(str(ord(c) - 55) if "A" <= c <= "Z" else c for c in rearranged)
+    return int(expanded) % 97 == 1
+
+
+class IbanDetector:
+    """Built-in IBAN detector (ISO 13616 length and MOD-97-10 checksum)."""
+
+    kind: str = "iban"
+
+    def find(self, text: str) -> list[Finding]:
+        findings: list[Finding] = []
+        n = len(text)
+        cursor = 0
+        for match in _IBAN_PREFIX.finditer(text):
+            start = match.start()
+            if start < cursor:
+                continue
+            country = match.group(1)[:2].upper()
+            target_len = _IBAN_LENGTHS.get(country)
+            if target_len is None:
+                continue
+            # Walk forward collecting exactly target_len ASCII alphanumeric chars,
+            # allowing single spaces or hyphens between groups.
+            pos = match.end()
+            collected = 4
+            prev_sep = False
+            while pos < n and collected < target_len:
+                ch = text[pos]
+                if ch.isascii() and ch.isalnum():
+                    collected += 1
+                    prev_sep = False
+                    pos += 1
+                elif ch in (" ", "-") and not prev_sep:
+                    prev_sep = True
+                    pos += 1
+                else:
+                    break
+            if collected != target_len:
+                continue
+            if pos < n and text[pos].isascii() and text[pos].isalnum():
+                continue
+            raw = text[start:pos]
+            if not iban_valid(raw):
+                continue
+            compact = re.sub(r"[ -]", "", raw).upper()
+            masked = f"{compact[:2]}{'*' * (len(compact) - 6)}{compact[-4:]}"
+            findings.append(Finding(self.kind, start, pos, masked))
+            cursor = pos
+        return findings
+
+
+_IBAN_DETECTOR = IbanDetector()
 
 
 _VERHOEFF_D: tuple[tuple[int, ...], ...] = (
@@ -464,6 +550,12 @@ def find_pii(
                     Finding("aadhaar", match.start(), match.end(), f"********{digits[-4:]}")
                 )
 
+    iban_spans: list[tuple[int, int]] = []
+    if "iban" not in disabled:
+        for finding in _IBAN_DETECTOR.find(text):
+            iban_spans.append((finding.start, finding.end))
+            findings.append(finding)
+
     if "email" not in disabled:
         for match in _EMAIL.finditer(text):
             email = match.group()
@@ -488,8 +580,9 @@ def find_pii(
                     )
                 )
         if "high_entropy_secret" not in disabled:
+            skip_spans = known_spans + iban_spans
             for match in _SECRET_TOKEN.finditer(text):
-                if any(match.start() < end and match.end() > start for start, end in known_spans):
+                if any(match.start() < end and match.end() > start for start, end in skip_spans):
                     continue
                 token = match.group()
                 if _HEX_LIKE.match(token):
@@ -684,7 +777,13 @@ _CVV = re.compile(
 
 
 def known_card_bin(digits: str) -> bool:
-    """True when ``digits`` starts with a major card network IIN/BIN prefix."""
+    """True when ``digits`` starts with a major card network IIN/BIN prefix.
+
+    Recognizes Visa, Amex, Diners Club, UnionPay, Discover, Mastercard
+    (51-55, 2221-2720), JCB, Maestro (5018, 5020, 5038, 5893, 6304, 6759,
+    6761-6763; 13-19 digits; 12-digit Maestro PANs are below the 13-digit
+    floor), and RuPay (16-digit 60, 508, 6521-6522, 81, 82).
+    """
     if not (13 <= len(digits) <= 19) or not digits.isdigit():
         return False
     if digits.startswith("4"):  # Visa
@@ -697,6 +796,10 @@ def known_card_bin(digits: str) -> bool:
         return True
     p4 = int(digits[:4])
     if p4 == 6011 or 2221 <= p4 <= 2720 or 3528 <= p4 <= 3589:  # Discover, MC 2-series, JCB
+        return True
+    if p4 in (5018, 5020, 5038, 5893, 6304, 6759, 6761, 6762, 6763):  # Maestro
+        return True
+    if len(digits) == 16 and (p2 in (60, 81, 82) or p3 == 508 or p4 in (6521, 6522)):  # RuPay
         return True
     return False
 
