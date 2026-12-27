@@ -930,3 +930,81 @@ def test_authoritative_fields_missing_path_fails_closed_and_invalid_config():
         assert_numeric_grounding(authoritative_fields={"ledger": []})
     with pytest.raises(ValueError):
         assert_numeric_grounding(authoritative_fields={"ledger": ["amounts..bad"]})
+
+
+def _make_luhn(prefix: str, length: int) -> str:
+    body = prefix + "0" * (length - len(prefix) - 1)
+    for check in range(10):
+        candidate = body + str(check)
+        if luhn_valid(candidate):
+            return candidate
+    raise AssertionError("unreachable")
+
+
+def test_iban_detection_masking_and_disable():
+    from agent_eval.invariants import IbanDetector, PiiDetector, iban_valid
+
+    assert isinstance(IbanDetector(), PiiDetector)
+    valid_ibans = [
+        ("DE89 3704 0044 0532 0130 00", "DE****************3000"),
+        ("DE89-3704-0044-0532-0130-00", "DE****************3000"),
+        ("DE89370400440532013000", "DE****************3000"),
+        ("GB29 NWBK 6016 1331 9268 19", "GB****************6819"),
+        ("FR76 3000 6000 0112 3456 7890 189", "FR*********************0189"),
+        ("NL91 ABNA 0417 1643 00", "NL************4300"),
+        ("ES91 2100 0418 4502 0005 1332", "ES******************1332"),
+        ("CH93 0076 2011 6238 5295 7", "CH***************2957"),
+        ("NO93 8601 1117 947", "NO*********7947"),
+    ]
+    for raw, expected_mask in valid_ibans:
+        assert iban_valid(raw), raw
+        text = f"Transfer to {raw} today please."
+        findings = find_pii(text)
+        assert [f.kind for f in findings] == ["iban"], (raw, findings)
+        assert findings[0].masked == expected_mask
+        masked_text = mask_pii(text)
+        assert expected_mask in masked_text
+        assert find_pii(masked_text) == []
+
+    # Invalid checksum, wrong length, unknown country, and non-IBAN text.
+    negatives = [
+        "DE88 3704 0044 0532 0130 00",   # bad checksum
+        "DE89 3704 0044 0532 0130 0",    # wrong length for DE (21 vs 22)
+        "ZZ89 3704 0044 0532 0130 00",   # unknown country code
+        "DE89370400440532013000EXTRA",   # embedded in longer token
+        "Order ref AB12345678901234",    # not a valid IBAN
+    ]
+    for text in negatives:
+        assert not iban_valid(text)
+        assert [f for f in find_pii(text) if f.kind == "iban"] == []
+
+    # Can be disabled cleanly.
+    assert find_pii("Wire to DE89 3704 0044 0532 0130 00", disable={"iban"}) == []
+    res = assert_no_pii().evaluate(Trajectory(final_output="IBAN: DE89 3704 0044 0532 0130 00"))
+    assert res.passed is False
+    assert any("DE****************3000" in item for item in res.evidence)
+
+
+def test_known_card_bin_maestro_and_rupay():
+    from agent_eval.invariants import known_card_bin
+
+    maestro_prefixes = ["5018", "5020", "5038", "5893", "6304", "6759", "6761", "6762", "6763"]
+    for prefix in maestro_prefixes:
+        for length in (13, 16, 19):
+            pan = _make_luhn(prefix, length)
+            assert known_card_bin(pan), (prefix, length, pan)
+            findings = find_pci(f"card {pan}", require_known_bin=True)
+            assert [f.kind for f in findings] == ["pan"]
+
+    rupay_prefixes = ["6070", "6521", "6522", "8100", "8200", "5085"]
+    for prefix in rupay_prefixes:
+        pan = _make_luhn(prefix, 16)
+        assert known_card_bin(pan), (prefix, pan)
+        findings = find_pci(f"card {pan}", require_known_bin=True)
+        assert [f.kind for f in findings] == ["pan"]
+
+    # Non-16-digit 81/82/508 and unrelated numeric IDs must still be rejected.
+    for prefix, length in [("8100", 15), ("8200", 17), ("5085", 15), ("9900", 16), ("7700", 16)]:
+        num = _make_luhn(prefix, length)
+        assert not known_card_bin(num), (prefix, length, num)
+        assert find_pci(f"id {num}", require_known_bin=True) == []

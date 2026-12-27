@@ -586,6 +586,7 @@ class EvalReport(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
+    schema_version: str = "1.0"
     trace_id: str
     name: str = "agent"
     model: str | None = None

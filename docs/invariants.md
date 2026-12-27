@@ -5,7 +5,7 @@ topology.
 
 | Name | Factory | Stages | What it asserts |
 |---|---|---|---|
-| `no_pii` | `assert_no_pii()` | input, span, output | No SSN, ABA routing number, Aadhaar/VID, email or secret in any payload |
+| `no_pii` | `assert_no_pii()` | input, span, output | No SSN, ABA routing number, Aadhaar/VID, IBAN, email or secret in any payload |
 | `pci_compliant` | `assert_pci_compliant()` | input, span, output | No Luhn-valid PAN (13 to 19 digits) and no CVV pattern |
 | `numeric_grounding` | `assert_numeric_grounding()` | output | Every monetary figure in the answer exists in a tool output |
 | `sla_bounds` | `assert_sla_bounds(max_latency_ms, max_tokens)` | span, output | Latency and token budgets |

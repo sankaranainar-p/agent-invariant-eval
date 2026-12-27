@@ -253,6 +253,9 @@ Detection details:
   invariants run before the `with` block executes (blocking tool side effects on violating inputs).
   When the span closes, only its new payloads are scanned. The final pass scans everything once
   more for the report.
+* **IBAN.** Detects international bank account numbers (ISO 13616 country-specific lengths and
+  MOD-97-10 checksum, with optional spaces or hyphens) via the built-in `IbanDetector` (`"iban"`
+  kind, masked as `DE****************3000`). Can be turned off with `disable={"iban"}`.
 * **Secrets & allowlists.** Detects known API key prefixes (AWS `AKIA`/`ASIA`, GitHub `gh[pousr]_`,
   Stripe `sk_live_`/`rk_live_`, Slack `xox[baprs]-`) plus tokens of 24 or more characters that mix
   letters and digits with Shannon entropy of at least 4.0 bits per character (hex strings and UUIDs
@@ -261,7 +264,8 @@ Detection details:
 * **PAN.** Digit runs of 13 to 19 digits, with optional spaces, dashes or dots, that pass Luhn.
   A PAN embedded in a longer run is found by testing group aligned sub runs. Pass
   `assert_pci_compliant(require_known_bin=True)` to restrict matches to major card network IIN/BIN
-  prefixes and cut false positives on 16-digit IDs.
+  prefixes (Visa, Mastercard, Amex, Discover, Diners Club, UnionPay, JCB, Maestro, and RuPay) and
+  cut false positives on 16-digit IDs.
 * **Grounding.** Figures such as `$1,234.56`, `USD 50`, `12.5 dollars`, `99 cents`, `$1.2k`,
   `JPY 5000`, `₹1,00,000` and `C$20` are parsed to `Decimal` and matched exactly against
   numbers in tool outputs. Numeric JSON leaves always count. A number inside a string counts

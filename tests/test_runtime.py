@@ -723,3 +723,12 @@ def test_policy_cache_unchanged_after_eval_and_invalidated_on_register():
     assert updated is not before
     assert updated.policy_hash != before.policy_hash
     assert [i.name for i in updated.invariants] == ["no_pii", "pci_compliant"]
+
+
+def test_eval_report_schema_version():
+    with EvaluationSession("ver", invariants=default_registry()) as session:
+        session.set_output("ok")
+    assert session.report is not None
+    assert session.report.schema_version == "1.0"
+    dumped = json.loads(session.report.model_dump_json())
+    assert dumped["schema_version"] == "1.0"

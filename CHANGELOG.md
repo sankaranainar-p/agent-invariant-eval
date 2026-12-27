@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Added
+
+* `no_pii`: added built-in IBAN detection (`IbanDetector`, `iban_valid`, `"iban"` kind in
+  `BUILTIN_PII_KINDS`) with ISO 13616 country-length validation, MOD-97-10 checksum verification,
+  and masked output (`DE****************3000`).
+* `pci_compliant`: extended `known_card_bin()` with Maestro (`5018`, `5020`, `5038`, `5893`,
+  `6304`, `6759`, `6761`-`6763`; 13-19 digits) and RuPay (`60`, `508`, `6521`-`6522`, `81`, `82`;
+  16 digits) IIN/BIN ranges, and exported `known_card_bin` from `agent_eval.invariants`.
+* `EvalReport`: added `schema_version: str = "1.0"` for versioned audit records.
+
 ## 0.6.4 (2026-12-08)
 
 ### Fixed
