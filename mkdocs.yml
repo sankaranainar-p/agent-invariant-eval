@@ -41,6 +41,7 @@ nav:
       - Invariants: invariants.md
       - Writing a custom detector: custom-detector.md
       - Field-aware grounding: field-aware-grounding.md
+      - Evidence contract: evidence-contract.md
       - Using with an LLM judge: llm-judge.md
       - OpenTelemetry: opentelemetry.md
   - Evidence:

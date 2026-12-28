@@ -27,6 +27,11 @@ from agent_eval.invariants.compliance import (
     mask_pii,
     verhoeff_valid,
 )
+from agent_eval.invariants.evidence import (
+    EvidenceComplete,
+    EvidenceContract,
+    assert_evidence_complete,
+)
 from agent_eval.invariants.governance import (
     NoHiddenInstructions,
     ToolPolicy,
@@ -56,8 +61,9 @@ def default_registry(
     max_latency_ms: float | None = None,
     max_tokens: int | None = None,
     max_hops: int = 8,
+    evidence: EvidenceContract | None = None,
 ) -> InvariantRegistry:
-    """The financial-grade default set. SLA bounds are added when limits are given."""
+    """The financial-grade default set. SLA bounds and evidence checks are added when given."""
     registry = InvariantRegistry(
         [
             assert_no_pii(),
@@ -71,12 +77,16 @@ def default_registry(
     )
     if max_latency_ms is not None or max_tokens is not None:
         registry.register(assert_sla_bounds(max_latency_ms=max_latency_ms, max_tokens=max_tokens))
+    if evidence is not None:
+        registry.register(assert_evidence_complete(evidence))
     return registry
 
 
 __all__ = [
     "BUILTIN_PII_KINDS",
     "BaseInvariant",
+    "EvidenceComplete",
+    "EvidenceContract",
     "Finding",
     "IbanDetector",
     "InvariantRegistry",
@@ -93,6 +103,7 @@ __all__ = [
     "ToolPolicy",
     "ToolSequence",
     "ValidSpanDAG",
+    "assert_evidence_complete",
     "assert_no_context_bloat",
     "assert_no_hidden_instructions",
     "assert_no_pii",

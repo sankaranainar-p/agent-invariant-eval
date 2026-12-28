@@ -13,7 +13,7 @@ import uuid
 from collections import Counter
 from dataclasses import dataclass, field
 from enum import StrEnum
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, model_validator
 
@@ -61,6 +61,7 @@ class Span(BaseModel):
 
     span_id: str = Field(default_factory=new_span_id)
     parent_id: str | None = None
+    seq: int | None = None
     kind: SpanKind
     name: str
     agent_name: str | None = None
@@ -315,6 +316,7 @@ class Trajectory(BaseModel):
     end_ns: int | None = Field(default=None, ge=0)
     # Set when the wrapped agent raised an exception that was not handled.
     error: str | None = None
+    expected_span_count: int | None = None
     _index: _TrajectoryIndex | None = PrivateAttr(default=None)
 
     def _enable_index(self) -> None:
@@ -553,6 +555,7 @@ class AssertionResult(BaseModel):
 
     invariant: str
     passed: bool
+    inconclusive: bool = False
     severity: Severity = Severity.BLOCK
     stage: Stage = Stage.OUTPUT
     message: str = ""
@@ -560,6 +563,12 @@ class AssertionResult(BaseModel):
     evidence: list[str] = Field(default_factory=list)
     span_ids: list[str] = Field(default_factory=list)
     metrics: dict[str, float] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def _check_inconclusive(self) -> AssertionResult:
+        if self.inconclusive and self.passed:
+            raise ValueError("inconclusive=True requires passed=False")
+        return self
 
 
 class InvariantPolicy(BaseModel):
@@ -586,7 +595,7 @@ class EvalReport(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    schema_version: str = "1.0"
+    schema_version: str = "1.1"
     trace_id: str
     name: str = "agent"
     model: str | None = None
@@ -606,8 +615,17 @@ class EvalReport(BaseModel):
         return [r.invariant for r in self.violations]
 
     @property
-    def verdict(self) -> str:
-        return "pass" if self.passed else "block"
+    def verdict(self) -> Literal["pass", "block", "inconclusive"]:
+        blocking_failures = [
+            r for r in self.results if not r.passed and r.severity is Severity.BLOCK
+        ]
+        if any(not r.inconclusive for r in blocking_failures):
+            return "block"
+        if any(r.inconclusive for r in blocking_failures):
+            return "inconclusive"
+        if not self.passed:
+            return "block"
+        return "pass"
 
     def summary(self) -> str:
         head = f"[{self.name}] verdict={self.verdict}"
@@ -615,7 +633,12 @@ class EvalReport(BaseModel):
             head += f" blocked_at={self.blocked_at.value}"
         lines = [head]
         for result in self.results:
-            mark = "PASS" if result.passed else "FAIL"
+            if result.passed:
+                mark = "PASS"
+            elif result.inconclusive:
+                mark = "INCONCLUSIVE"
+            else:
+                mark = "FAIL"
             line = f"  {mark} {result.invariant}"
             if result.message:
                 line += f": {result.message}"
