@@ -61,12 +61,14 @@ assert session.report.verdict == "pass"
 |---|---|---|
 | `required_agents` | `()` | Agent names that must appear in `agent_spans()` |
 | `required_tools` | `{}` | Tool name to minimum call count (each >= 1) |
+| `required_tool_fields` | `{}` | Tool name to dot-separated output paths required on every `OK` call |
+| `void_tools` | `()` | Tools that legally return `None` (exempt from `require_tool_outputs`) |
 | `require_input` | `True` | `trajectory.input` is not `None` |
 | `require_output` | `True` | `trajectory.final_output` is not `None` |
 | `require_closed_spans` | `True` | Every span has `end_ns` set |
-| `require_timestamps` | `True` | Every span has `start_ns > 0` |
-| `require_tool_outputs` | `True` | Every `OK` tool span has `output` set (failed `ERROR` tool spans are evidence, not gaps) |
-| `token_agents` | `()` | Agents that must report `input_tokens > 0` |
+| `require_timestamps` | `True` | Every span has `start_ns > 0`, and trajectory `start_ns`/`end_ns` are present and bracket all spans |
+| `require_tool_outputs` | `True` | Every `OK` tool span (except `void_tools`) has `output` set (failed `ERROR` tool spans are evidence, not gaps) |
+| `token_agents` | `()` | Agents whose `chat` spans must report `input_tokens > 0` and whose agent spans must report own tokens or have only token-bearing `chat` descendants |
 | `require_span_accounting` | `True` | `expected_span_count` matches `len(spans)` and `seq` covers `0..N-1` without holes or duplicates |
 
 ## Limits

@@ -16,8 +16,11 @@
 * Evidence completeness (`agent_eval.invariants.evidence`):
   - Added `EvidenceContract`, `EvidenceComplete` (`evidence_complete`), `assert_evidence_complete()`,
     and `default_registry(..., evidence=...)` to fail closed with `verdict="inconclusive"` when
-    required agents, tools, inputs, outputs, timestamps, closed spans, tool outputs, token counts,
-    or span accounting are missing.
+    required agents, tools, tool output fields (`required_tool_fields`), inputs, outputs,
+    timestamps (span and trajectory clocks), closed spans, tool outputs (with `void_tools`
+    exemptions), per-span token counts, or span accounting are missing.
+  - Hardened `Span.seq` and `Trajectory.expected_span_count` (`ge=0`), bounded missing-sequence
+    reporting to avoid large allocations, and made `EvidenceContract` mappings immutable.
   - Added `Span.seq`, `Trajectory.expected_span_count`, and OpenTelemetry attributes
     `agent_eval.seq` and `agent_eval.expected_span_count`.
   - Empty trajectories (no input, output, spans or error) now return an inconclusive blocking

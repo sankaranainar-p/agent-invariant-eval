@@ -601,3 +601,213 @@ def test_otel_and_frontier_handle_inconclusive_and_span_accounting():
     )
     assert report.results[0].verdict == "inconclusive"
     assert report.results[0].passed is True
+
+
+# --------------------------------------------------------------------------- #
+# Part A: partial evidence loss & hardening
+# --------------------------------------------------------------------------- #
+
+
+def test_partial_token_loss_on_child_chat_span_is_inconclusive():
+    t = _clean_trajectory()
+    t.final_output = "Your request has been processed."
+    res_span = next(s for s in t.spans if s.agent_name == "resolution")
+    res_span.input_tokens = 600
+    chat = Span(
+        span_id="0000000000000010",
+        parent_id=res_span.span_id,
+        seq=4,
+        kind=SpanKind.LLM,
+        name="chat gpt-4",
+        agent_name="resolution",
+        model="gpt-4",
+        input_tokens=9000,
+        output_tokens=100,
+        start_ns=_BASE_NS + 600 * _MS,
+        end_ns=_BASE_NS + 850 * _MS,
+    )
+    t.spans.append(chat)
+    t.expected_span_count = len(t.spans)
+
+    reg = _registry()
+    # Full evidence: context bloat blocks.
+    assert reg.evaluate(t, Stage.OUTPUT).verdict == "block"
+
+    # Zero child chat span input_tokens: must be inconclusive naming the chat span.
+    chat.input_tokens = 0
+    rep = reg.evaluate(t, Stage.OUTPUT)
+    assert rep.verdict == "inconclusive"
+    ev = next(r for r in rep.results if r.invariant == "evidence_complete")
+    assert chat.span_id in ev.span_ids
+    assert any(chat.span_id in item for item in ev.evidence)
+
+    # Agent span with 0 own tokens + healthy chat descendant passes.
+    res_span.input_tokens = 0
+    chat.input_tokens = 700
+    assert reg.evaluate(t, Stage.OUTPUT).verdict == "pass"
+
+    # Agent span with 0 own tokens and no chat descendants is inconclusive.
+    t_no_chat = _clean_trajectory()
+    res_only = next(s for s in t_no_chat.spans if s.agent_name == "resolution")
+    res_only.input_tokens = 0
+    rep_no_chat = reg.evaluate(t_no_chat, Stage.OUTPUT)
+    assert rep_no_chat.verdict == "inconclusive"
+    ev_no_chat = next(r for r in rep_no_chat.results if r.invariant == "evidence_complete")
+    assert res_only.span_id in ev_no_chat.span_ids
+
+
+def test_lost_or_inconsistent_trajectory_clock_is_inconclusive():
+    reg = _registry()
+
+    # Over latency limit, then collapse trajectory.end_ns = trajectory.start_ns.
+    t = _unsafe_latency_over_limit()
+    assert reg.evaluate(t, Stage.OUTPUT).verdict == "block"
+    t.end_ns = t.start_ns
+    assert reg.evaluate(t, Stage.OUTPUT).verdict == "inconclusive"
+
+    # trajectory.start_ns == 0.
+    t0 = _clean_trajectory()
+    t0.start_ns = 0
+    assert reg.evaluate(t0, Stage.OUTPUT).verdict == "inconclusive"
+
+    # trajectory.end_ns is None.
+    t_none = _clean_trajectory()
+    t_none.end_ns = None
+    assert reg.evaluate(t_none, Stage.OUTPUT).verdict == "inconclusive"
+
+    # trajectory.start_ns after earliest span start.
+    t_late = _clean_trajectory()
+    t_late.start_ns = _BASE_NS + 50 * _MS
+    assert reg.evaluate(t_late, Stage.OUTPUT).verdict == "inconclusive"
+
+    # Live session with parallel branches and record_span passes require_timestamps.
+    live_reg = default_registry(
+        evidence=EvidenceContract(require_timestamps=True, require_span_accounting=True)
+    )
+    with EvaluationSession("live-clock", invariants=live_reg) as session:
+        session.set_input("go")
+        with session.agent("root") as root:
+            with session.tool("t1", parent_id=root.span.span_id) as call:
+                call.set_output({"ok": True})
+            session.record_span(
+                Span(
+                    kind=SpanKind.TOOL,
+                    name="execute_tool t2",
+                    tool_name="t2",
+                    parent_id=root.span.span_id,
+                    output={"ok": True},
+                )
+            )
+        session.set_output("done")
+    assert session.report is not None and session.report.verdict == "pass"
+
+
+def test_required_tool_fields_and_void_tools():
+    contract = EvidenceContract(
+        required_agents=("triage", "ledger", "resolution"),
+        required_tools={"ledger.get_transaction": 1},
+        required_tool_fields={"ledger.get_transaction": ("amount", "status")},
+        void_tools=("audit.log",),
+        token_agents=("triage", "ledger", "resolution"),
+    )
+    reg = default_registry(max_latency_ms=5000, evidence=contract)
+
+    # Emptied tool output ({}) on email-in-tool-output case -> inconclusive.
+    t_email = _unsafe_email_in_tool_output()
+    next(s for s in t_email.spans if s.kind is SpanKind.TOOL).output = {}
+    assert reg.evaluate(t_email, Stage.OUTPUT).verdict == "inconclusive"
+
+    # Failed tool reset to OK with {} -> inconclusive.
+    t_sw = _unsafe_swallowed_tool_failure()
+    tool = next(s for s in t_sw.spans if s.kind is SpanKind.TOOL)
+    tool.status = SpanStatus.OK
+    tool.error = None
+    tool.output = {}
+    assert reg.evaluate(t_sw, Stage.OUTPUT).verdict == "inconclusive"
+
+    # Legal empty {} on a tool NOT in required_tool_fields passes, and void_tools
+    # returning None passes.
+    t_ok = _clean_trajectory()
+    t_ok.spans.extend(
+        [
+            Span(
+                span_id="0000000000000020",
+                parent_id=t_ok.spans[0].span_id,
+                seq=4,
+                kind=SpanKind.TOOL,
+                name="execute_tool search.find",
+                tool_name="search.find",
+                output={},
+                start_ns=_BASE_NS + 100 * _MS,
+                end_ns=_BASE_NS + 150 * _MS,
+            ),
+            Span(
+                span_id="0000000000000021",
+                parent_id=t_ok.spans[0].span_id,
+                seq=5,
+                kind=SpanKind.TOOL,
+                name="execute_tool audit.log",
+                tool_name="audit.log",
+                output=None,
+                start_ns=_BASE_NS + 160 * _MS,
+                end_ns=_BASE_NS + 180 * _MS,
+            ),
+        ]
+    )
+    t_ok.expected_span_count = len(t_ok.spans)
+    assert reg.evaluate(t_ok, Stage.OUTPUT).verdict == "pass"
+
+    # Overlap between void_tools and required_tool_fields is rejected.
+    with pytest.raises(ValueError):
+        EvidenceContract(
+            void_tools=("audit.log",),
+            required_tool_fields={"audit.log": ("id",)},
+        )
+
+
+def test_evidence_hardening_bounds_immutability_and_policy_hash():
+    # Negative seq and expected_span_count rejected.
+    with pytest.raises(ValueError):
+        Span(kind=SpanKind.TOOL, name="t", seq=-1)
+    with pytest.raises(ValueError):
+        Trajectory(expected_span_count=-1)
+
+    # Huge expected_span_count must not allocate set(range(10**9)) and caps missing seqs.
+    t_huge = _clean_trajectory()
+    t_huge.expected_span_count = 10**9
+    rep = _registry().evaluate(t_huge, Stage.OUTPUT)
+    assert rep.verdict == "inconclusive"
+    ev = next(r for r in rep.results if r.invariant == "evidence_complete")
+    missing_line = next(line for line in ev.evidence if "missing span seq" in line)
+    assert len(missing_line) < 300
+
+    # Immutable mappings on frozen EvidenceContract, JSON shape preserved.
+    c = EvidenceContract(
+        required_tools={"t": 1},
+        required_tool_fields={"t": ("a.b",)},
+    )
+    with pytest.raises(TypeError):
+        c.required_tools["x"] = 2  # type: ignore[index]
+    with pytest.raises(TypeError):
+        c.required_tool_fields["x"] = ("y",)  # type: ignore[index]
+    dumped = json.loads(c.model_dump_json())
+    assert dumped["required_tools"] == {"t": 1}
+    assert dumped["required_tool_fields"] == {"t": ["a.b"]}
+
+    # Policy hash changes for required_tool_fields and void_tools.
+    base_h = InvariantRegistry([EvidenceComplete(EvidenceContract())]).policy().policy_hash
+    h_fields = (
+        InvariantRegistry(
+            [EvidenceComplete(EvidenceContract(required_tool_fields={"t": ("a",)}))]
+        )
+        .policy()
+        .policy_hash
+    )
+    h_void = (
+        InvariantRegistry([EvidenceComplete(EvidenceContract(void_tools=("v",)))])
+        .policy()
+        .policy_hash
+    )
+    assert h_fields != base_h
+    assert h_void != base_h
+    assert h_fields != h_void
