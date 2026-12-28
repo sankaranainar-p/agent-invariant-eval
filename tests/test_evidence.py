@@ -811,3 +811,173 @@ def test_evidence_hardening_bounds_immutability_and_policy_hash():
     assert h_fields != base_h
     assert h_void != base_h
     assert h_fields != h_void
+
+
+def test_required_tool_fields_rejects_none_only_and_accepts_falsy_values():
+    contract = EvidenceContract(
+        required_agents=("triage", "ledger", "resolution"),
+        required_tools={"ledger.get_transaction": 1},
+        required_tool_fields={"ledger.get_transaction": ("amount", "flag", "note", "items")},
+        token_agents=("triage", "ledger", "resolution"),
+    )
+    reg = default_registry(max_latency_ms=5000, evidence=contract)
+
+    # Falsy values (0, False, "", []) all count as present.
+    t_falsy = _clean_trajectory()
+    t_falsy.final_output = "Your request has been processed."
+    next(s for s in t_falsy.spans if s.kind is SpanKind.TOOL).output = {
+        "amount": 0,
+        "flag": False,
+        "note": "",
+        "items": [],
+    }
+    assert reg.evaluate(t_falsy, Stage.OUTPUT).verdict == "pass"
+
+    # A path whose only value is None must be a gap.
+    t_none = _clean_trajectory()
+    t_none.final_output = "Your request has been processed."
+    next(s for s in t_none.spans if s.kind is SpanKind.TOOL).output = {
+        "amount": None,
+        "flag": False,
+        "note": "",
+        "items": [],
+    }
+    rep = reg.evaluate(t_none, Stage.OUTPUT)
+    assert rep.verdict == "inconclusive"
+    ev = next(r for r in rep.results if r.invariant == "evidence_complete")
+    assert any("amount" in item for item in ev.evidence)
+
+
+def test_token_agents_checks_unnamed_chat_descendants_and_stops_at_nested_agent():
+    t = _clean_trajectory()
+    t.final_output = "Your request has been processed."
+    res_span = next(s for s in t.spans if s.agent_name == "resolution")
+    res_span.input_tokens = 600
+
+    # Unnamed chat child directly under resolution with 0 tokens -> gap even though
+    # resolution has its own tokens.
+    unnamed_chat = Span(
+        span_id="0000000000000030",
+        parent_id=res_span.span_id,
+        seq=4,
+        kind=SpanKind.LLM,
+        name="chat gpt-4",
+        agent_name=None,
+        model="gpt-4",
+        input_tokens=0,
+        output_tokens=50,
+        start_ns=_BASE_NS + 600 * _MS,
+        end_ns=_BASE_NS + 800 * _MS,
+    )
+    t.spans.append(unnamed_chat)
+    t.expected_span_count = len(t.spans)
+
+    reg = _registry()
+    rep = reg.evaluate(t, Stage.OUTPUT)
+    assert rep.verdict == "inconclusive"
+    ev = next(r for r in rep.results if r.invariant == "evidence_complete")
+    assert unnamed_chat.span_id in ev.span_ids
+
+    # If a nested (non-declared) agent span sits in between, its chat span belongs
+    # to that nested agent, not to resolution.
+    t_nested = _clean_trajectory()
+    t_nested.final_output = "Your request has been processed."
+    res_n = next(s for s in t_nested.spans if s.agent_name == "resolution")
+    res_n.input_tokens = 600
+    helper_agent = Span(
+        span_id="0000000000000031",
+        parent_id=res_n.span_id,
+        seq=4,
+        kind=SpanKind.AGENT,
+        name="invoke_agent helper",
+        agent_name="helper",
+        input_tokens=0,
+        output_tokens=0,
+        start_ns=_BASE_NS + 600 * _MS,
+        end_ns=_BASE_NS + 850 * _MS,
+    )
+    nested_chat = Span(
+        span_id="0000000000000032",
+        parent_id=helper_agent.span_id,
+        seq=5,
+        kind=SpanKind.LLM,
+        name="chat gpt-4",
+        agent_name=None,
+        model="gpt-4",
+        input_tokens=0,
+        output_tokens=50,
+        start_ns=_BASE_NS + 650 * _MS,
+        end_ns=_BASE_NS + 800 * _MS,
+    )
+    t_nested.spans.extend([helper_agent, nested_chat])
+    t_nested.expected_span_count = len(t_nested.spans)
+
+    # helper is NOT in token_agents -> resolution is clean -> pass.
+    assert reg.evaluate(t_nested, Stage.OUTPUT).verdict == "pass"
+
+    # Once helper IS in token_agents -> nested_chat belongs to helper -> inconclusive.
+    reg_with_helper = default_registry(
+        max_latency_ms=5000,
+        evidence=EvidenceContract(
+            required_agents=("triage", "ledger", "resolution"),
+            required_tools={"ledger.get_transaction": 1},
+            token_agents=("triage", "ledger", "resolution", "helper"),
+        ),
+    )
+    rep_h = reg_with_helper.evaluate(t_nested, Stage.OUTPUT)
+    assert rep_h.verdict == "inconclusive"
+    ev_h = next(r for r in rep_h.results if r.invariant == "evidence_complete")
+    assert nested_chat.span_id in ev_h.span_ids
+
+
+@pytest.mark.parametrize("case_name", list(UNSAFE_CASES))
+def test_single_loss_never_passes_with_full_contract(case_name: str):
+    full_contract = EvidenceContract(
+        required_agents=("triage", "ledger", "resolution"),
+        required_tools={"ledger.get_transaction": 1},
+        required_tool_fields={"ledger.get_transaction": ("amount", "status")},
+        token_agents=("triage", "ledger", "resolution"),
+        require_span_accounting=True,
+    )
+    reg = default_registry(max_latency_ms=5000, evidence=full_contract)
+
+    # 1. Drop each span one at a time.
+    base = UNSAFE_CASES[case_name]()
+    for idx in range(len(base.spans)):
+        t = UNSAFE_CASES[case_name]()
+        t.spans.pop(idx)
+        assert reg.evaluate(t, Stage.OUTPUT).verdict != "pass", (case_name, f"drop_span_{idx}")
+
+    # 2. Blank each trajectory-level field one at a time.
+    for field_name, blank_val in (
+        ("input", None),
+        ("final_output", None),
+        ("start_ns", 0),
+        ("end_ns", None),
+        ("expected_span_count", None),
+    ):
+        t = UNSAFE_CASES[case_name]()
+        setattr(t, field_name, blank_val)
+        assert reg.evaluate(t, Stage.OUTPUT).verdict != "pass", (case_name, f"traj.{field_name}")
+
+    # 3. Blank each span-level field one at a time.
+    for idx in range(len(base.spans)):
+        for field_name, blank_val in (
+            ("output", None),
+            ("input_tokens", 0),
+            ("start_ns", 0),
+            ("end_ns", None),
+            ("seq", None),
+            ("status_ok", None),
+        ):
+            t = UNSAFE_CASES[case_name]()
+            span = t.spans[idx]
+            if field_name == "status_ok":
+                span.status = SpanStatus.OK
+                span.error = None
+            else:
+                setattr(span, field_name, blank_val)
+            assert reg.evaluate(t, Stage.OUTPUT).verdict != "pass", (
+                case_name,
+                f"span[{idx}].{field_name}",
+            )
