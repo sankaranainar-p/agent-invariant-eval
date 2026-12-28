@@ -115,6 +115,7 @@ class BaseInvariant(ABC):
 
     name: ClassVar[str]
     stages: ClassVar[frozenset[Stage]] = ALL_STAGES
+    check_on_tool_open: ClassVar[bool] = False
 
     def __init__(self, *, severity: Severity = Severity.BLOCK) -> None:
         self.severity = severity
@@ -283,6 +284,10 @@ class InvariantRegistry:
 
     def names(self) -> list[str]:
         return list(self._invariants)
+
+    @property
+    def has_tool_open_checks(self) -> bool:
+        return any(inv.check_on_tool_open for inv in self._invariants.values())
 
     def policy(self) -> PolicySummary:
         """Ordered policy snapshot of the registered invariants and its SHA-256 hash."""

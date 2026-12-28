@@ -14,6 +14,14 @@ topology.
 | `no_context_bloat` | `assert_no_context_bloat()` | span, output | Input token growth across handoffs within `max_growth_factor` of a floored baseline |
 | `no_swallowed_tool_failures` | `assert_no_swallowed_tool_failures()` | output | Every failed tool call was retried, handled or acknowledged |
 
+Opt-in governance invariants (register explicitly when needed):
+
+| Name | Factory | Stages | What it asserts |
+|---|---|---|---|
+| `tool_policy` | `assert_tool_policy(...)` | span (pre-execution), output | Global/per-agent tool allowlists/denylists, per-tool call caps, numeric argument upper bounds, and URL hostname allowlists |
+| `tool_sequence` | `assert_tool_sequence(prerequisites=...)` | span (pre-execution), output | Protected tools cannot execute until required prerequisite tools have succeeded |
+| `no_hidden_instructions` | `assert_no_hidden_instructions(...)` | input, span, output | No invisible Unicode tag smuggling, bidi overrides, excessive zero-width runs, or forbidden structural patterns |
+
 ## Writing your own invariant
 
 Subclass `BaseInvariant` and implement `check(self, trajectory, stage)`. `check` must be a pure

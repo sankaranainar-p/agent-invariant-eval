@@ -414,6 +414,37 @@ the final output contains at least one monetary figure (answers with no money pa
 `strict=True` applies to tool outputs only: if `include_tool_inputs=True` is also set, every
 tool span's input still counts as a grounding source for both listed and unlisted tools.
 
+### Pre-execution tool governance and hidden-instruction detection
+
+Register opt-in governance invariants to enforce action safety before a tool executes and scan
+tool results for invisible Unicode smuggling without an LLM in the loop:
+
+```python
+from agent_eval import (
+    assert_no_hidden_instructions,
+    assert_tool_policy,
+    assert_tool_sequence,
+    default_registry,
+)
+
+registry = (
+    default_registry()
+    .register(
+        assert_tool_policy(
+            allowed_tools=["ledger.get_transaction", "payments.issue_refund"],
+            max_calls={"payments.issue_refund": 1},
+            max_arg_values={"payments.issue_refund": {"amount": 500}},
+        )
+    )
+    .register(
+        assert_tool_sequence(
+            prerequisites={"payments.issue_refund": ["ledger.get_transaction"]}
+        )
+    )
+    .register(assert_no_hidden_instructions(scopes=("tool",)))
+)
+```
+
 ## Framework integration
 
 The session has no framework dependency. Use the context managers where you own the loop, or

@@ -415,8 +415,12 @@ class EvaluationSession:
             span.start_ns = self.clock()
             self.trajectory.spans.append(span)
             self.trajectory._index_append(span)
-            if span.input is not None and not self.blocked:
-                self._prechecked_inputs[span.span_id] = span.input
+            if (
+                span.input is not None
+                or (span.kind is SpanKind.TOOL and self.registry.has_tool_open_checks)
+            ) and not self.blocked:
+                if span.input is not None:
+                    self._prechecked_inputs[span.span_id] = span.input
                 try:
                     self._check(Stage.SPAN, span)
                 except InvariantViolation:
