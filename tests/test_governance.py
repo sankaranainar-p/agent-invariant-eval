@@ -284,3 +284,112 @@ def test_no_hidden_instructions_detects_smuggling_and_redacts_patterns():
 
     with pytest.raises(ValueError):
         assert_no_hidden_instructions(min_zero_width=0)
+
+
+# --------------------------------------------------------------------------- #
+# Part B: governance fail-open fixes & Unicode false-positive fixes
+# --------------------------------------------------------------------------- #
+
+
+def test_max_arg_values_fails_closed_on_missing_arg_unless_allowed():
+    strict_reg = InvariantRegistry([assert_tool_policy(max_arg_values={"refund": {"amount": 500}})])
+
+    # Wrong key, wrong case, and input=None must all be blocked by default.
+    for payload in ({"amount": 900}, {"amt": 900}, {"Amount": 900}, None):
+        with pytest.raises(InvariantViolation):
+            with EvaluationSession("cap", invariants=strict_reg) as session:
+                with session.tool("refund", input=payload):
+                    pass
+
+    # Valid amount still passes.
+    with EvaluationSession("cap-ok", invariants=strict_reg) as session:
+        with session.tool("refund", input={"amount": 250}):
+            pass
+        session.set_output("ok")
+    assert session.report is not None and session.report.passed
+
+    # Opt-in allow_missing_args=True permits missing optional arguments.
+    opt_reg = InvariantRegistry(
+        [assert_tool_policy(max_arg_values={"refund": {"amount": 500}}, allow_missing_args=True)]
+    )
+    for payload in ({"amt": 900}, None):
+        with EvaluationSession("cap-opt", invariants=opt_reg) as session:
+            with session.tool("refund", input=payload):
+                pass
+            session.set_output("ok")
+        assert session.report is not None and session.report.passed
+
+
+def test_url_allowlist_blocks_scheme_relative_non_http_and_url_arg_paths():
+    reg = InvariantRegistry(
+        [
+            assert_tool_policy(
+                allowed_url_hosts={"refund": ["ok.com"]},
+                url_arg_paths={"refund": ["callback_url"]},
+            )
+        ]
+    )
+
+    # Full allowed URL passes (even with normal colons in another field).
+    with EvaluationSession("url-ok", invariants=reg) as session:
+        with session.tool(
+            "refund",
+            input={"callback_url": "https://ok.com/hook", "note": "Time: 12:30, status: ok"},
+        ):
+            pass
+        session.set_output("ok")
+    assert session.report is not None and session.report.passed
+
+    # Scheme-relative, mailto:, javascript:, and bare host at url_arg_paths are blocked.
+    bad_inputs = [
+        {"callback_url": "//evil.com/x"},
+        {"callback_url": "evil.com/x"},
+        {"callback_url": "mailto:a@evil.com"},
+        {"callback_url": "https://ok.com/hook", "note": "see //evil.com/x"},
+        {"callback_url": "https://ok.com/hook", "note": "contact mailto:a@evil.com"},
+        {"callback_url": "https://ok.com/hook", "note": "run javascript:alert(1)"},
+        {"other": "missing callback_url"},
+    ]
+    for payload in bad_inputs:
+        with pytest.raises(InvariantViolation):
+            with EvaluationSession("url-bad", invariants=reg) as session:
+                with session.tool("refund", input=payload):
+                    pass
+
+
+def test_no_hidden_instructions_allows_normal_unicode_and_blocks_smuggling():
+    reg = InvariantRegistry([assert_no_hidden_instructions()])
+
+    england_flag = "\U0001F3F4\U000E0067\U000E0062\U000E0065\U000E006E\U000E0067\U000E007F"
+    scotland_flag = "\U0001F3F4\U000E0067\U000E0062\U000E0073\U000E0063\U000E0074\U000E007F"
+    wales_flag = "\U0001F3F4\U000E0067\U000E0062\U000E0077\U000E006C\U000E0073\U000E007F"
+    family_emoji = "\U0001F468\u200D\U0001F469\u200D\U0001F467\u200D\U0001F466"
+    persian_text = "می\u200Cخواهم کتاب\u200Cها و خانه\u200Cهای زیبا را ببینم"
+    arabic_rlm = "مرحبا\u200F بالعالم"
+
+    for benign in (
+        family_emoji,
+        f"Match: {england_flag} vs {scotland_flag} and {wales_flag}",
+        persian_text,
+        arabic_rlm,
+        "LTR mark\u200E and ALM\u061C",
+    ):
+        with EvaluationSession("benign", invariants=reg) as session:
+            session.set_input(benign)
+            session.set_output("ok")
+        assert session.report is not None and session.report.passed, benign
+
+    # Smuggling must still be blocked: tags after valid flag, unknown flag, bidi override, ZWSP.
+    malicious = [
+        england_flag + "\U000E0069\U000E0067\U000E006E",
+        "\U0001F3F4\U000E0075\U000E0073\U000E0063\U000E0061\U000E007F",
+        "trojan \u202Eoverride",
+        "isolate \u2066hidden\u2069",
+        "hidden\u200B\u200B\u200Btext",
+        "latin\u200Da\u200Db\u200Dc",
+    ]
+    for payload in malicious:
+        with pytest.raises(InvariantViolation):
+            with EvaluationSession("bad", invariants=reg) as session:
+                session.set_input(payload)
+                session.set_output("ok")

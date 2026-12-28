@@ -465,6 +465,11 @@ registry = (
 )
 ```
 
+Bounded arguments in `max_arg_values` fail closed when missing unless `allow_missing_args=True`.
+`allowed_url_hosts` blocks scheme-relative URLs (`//host`) and non-HTTP(S) schemes in free text,
+but bare hostnames like `evil.com/x` are ambiguous in prose; pass `url_arg_paths` to name input
+fields that must parse as a full `http`/`https` URL on an allowed host.
+
 ## Framework integration
 
 The session has no framework dependency. Use the context managers where you own the loop, or
