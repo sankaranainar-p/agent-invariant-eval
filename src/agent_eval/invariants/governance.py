@@ -34,10 +34,55 @@ from agent_eval.invariants.topology import tool_span_failed
 from agent_eval.schemas import AssertionResult, Severity, Span, SpanKind, Stage, Trajectory
 
 _RUNTIME_STAGES: frozenset[Stage] = frozenset({Stage.SPAN, Stage.OUTPUT})
-_URL_RE = re.compile(r"\b(?:https?|ftp|file|gopher|data)://[^\s\"'<>)\]}]+", re.IGNORECASE)
+_URI_RE = re.compile(r"(?<![A-Za-z0-9_.-])([a-zA-Z][a-zA-Z0-9+.-]{1,19}):([^\s\"'<>)\]}]+)")
+_SCHEME_REL_URL_RE = re.compile(
+    r"(?<![A-Za-z0-9:/])//[A-Za-z0-9.-]+(?::\d+)?(?:/[^\s\"'<>)\]}]*)?"
+)
 _UNICODE_TAG_RE = re.compile(r"[\U000E0000-\U000E007F]+")
-_BIDI_OVERRIDE_RE = re.compile(r"[\u202A-\u202E\u2066-\u2069\u200E\u200F\u061C]")
+_ALLOWED_FLAG_TAGS: tuple[str, ...] = tuple(
+    "\U0001F3F4" + "".join(chr(0xE0000 + ord(c)) for c in code) + "\U000E007F"
+    for code in ("gbeng", "gbsct", "gbwls")
+)
+_ALLOWED_FLAG_RE = re.compile("|".join(re.escape(flag) for flag in _ALLOWED_FLAG_TAGS))
+# Embedding, override, and isolate controls only; standalone LRM/RLM/ALM are allowed.
+_BIDI_OVERRIDE_RE = re.compile(r"[\u202A-\u202E\u2066-\u2069]")
 _ZERO_WIDTH_RE = re.compile(r"[\u200B\u200C\u200D\u2060\uFEFF]")
+
+
+def _is_emoji_char(ch: str) -> bool:
+    cp = ord(ch)
+    return (
+        0x1F000 <= cp <= 0x1FAFF
+        or 0x2600 <= cp <= 0x27BF
+        or ch in ("\uFE0F", "\u20E3")
+    )
+
+
+def _is_joiner_script_letter(ch: str) -> bool:
+    cp = ord(ch)
+    return (
+        0x0600 <= cp <= 0x06FF      # Arabic / Persian
+        or 0x0700 <= cp <= 0x077F   # Syriac / Arabic Supplement
+        or 0x08A0 <= cp <= 0x08FF   # Arabic Extended-A
+        or 0x0900 <= cp <= 0x0DFF   # Indic / Sinhala scripts
+        or 0x1000 <= cp <= 0x109F   # Myanmar
+        or 0x1780 <= cp <= 0x17FF   # Khmer
+        or 0xFB50 <= cp <= 0xFDFF   # Arabic Presentation Forms-A
+        or 0xFE70 <= cp <= 0xFEFF   # Arabic Presentation Forms-B
+    )
+
+
+def _is_benign_joiner(text: str, index: int) -> bool:
+    ch = text[index]
+    if ch not in ("\u200C", "\u200D"):
+        return False
+    prev_ch = text[index - 1] if index > 0 else ""
+    next_ch = text[index + 1] if index + 1 < len(text) else ""
+    if not prev_ch or not next_ch:
+        return False
+    if ch == "\u200D" and _is_emoji_char(prev_ch) and _is_emoji_char(next_ch):
+        return True
+    return _is_joiner_script_letter(prev_ch) and _is_joiner_script_letter(next_ch)
 
 
 def _host_allowed(host: str, patterns: frozenset[str]) -> bool:
@@ -84,10 +129,18 @@ class ToolPolicy(BaseInvariant):
       ``strict_agents=True``, agents not listed in the map may call no tools.
     * ``max_calls``: maximum number of invocations per tool in a trajectory.
     * ``max_arg_values``: numeric upper bounds on dot-separated paths in
-      ``span.input`` (e.g. ``{"payments.refund": {"amount": 500}}``). Non-numeric
-      values at a bounded path fail closed.
+      ``span.input`` (e.g. ``{"payments.refund": {"amount": 500}}``). Missing
+      bounded paths and non-numeric values fail closed by default (pass
+      ``allow_missing_args=True`` for optional arguments).
     * ``allowed_url_hosts``: allowed URL hostnames (exact or ``*.domain.com``)
-      for any URL appearing in ``span.input``; non-HTTP(S) schemes are blocked.
+      for any URL appearing in ``span.input``; scheme-relative URLs
+      (``//host``) and non-HTTP(S) schemes (``mailto:``, ``javascript:``,
+      ``file:``, etc.) are blocked. Bare hostnames in free text are ambiguous
+      and not matched; use ``url_arg_paths`` to require full ``http``/``https``
+      URLs at specific input paths.
+    * ``url_arg_paths``: dot-separated input paths per tool whose values must
+      parse as full ``http``/``https`` URLs on an allowed host (missing paths
+      fail closed unless ``allow_missing_args=True``).
     """
 
     name: ClassVar[str] = "tool_policy"
@@ -103,7 +156,9 @@ class ToolPolicy(BaseInvariant):
         strict_agents: bool = False,
         max_calls: Mapping[str, int] | None = None,
         max_arg_values: Mapping[str, Mapping[str, int | float]] | None = None,
+        allow_missing_args: bool = False,
         allowed_url_hosts: Mapping[str, Iterable[str]] | None = None,
+        url_arg_paths: Mapping[str, Iterable[str]] | None = None,
         severity: Severity = Severity.BLOCK,
     ) -> None:
         super().__init__(severity=severity)
@@ -117,6 +172,7 @@ class ToolPolicy(BaseInvariant):
             else {agent: frozenset(tools) for agent, tools in agent_allowed_tools.items()}
         )
         self.strict_agents = strict_agents
+        self.allow_missing_args = allow_missing_args
 
         normalized_calls: dict[str, int] | None = None
         if max_calls is not None:
@@ -151,6 +207,25 @@ class ToolPolicy(BaseInvariant):
             }
         self.allowed_url_hosts = normalized_hosts
 
+        normalized_url_paths: dict[str, tuple[str, ...]] | None = None
+        if url_arg_paths is not None:
+            normalized_url_paths = {}
+            for tool, raw_paths in url_arg_paths.items():
+                if not tool or not tool.strip():
+                    raise ValueError("url_arg_paths tool name must not be empty")
+                if normalized_hosts is None or tool not in normalized_hosts:
+                    raise ValueError(
+                        f"url_arg_paths for {tool!r} requires a matching entry in allowed_url_hosts"
+                    )
+                paths = (raw_paths,) if isinstance(raw_paths, str) else tuple(raw_paths)
+                if not paths:
+                    raise ValueError(f"url_arg_paths for {tool!r} must list at least one path")
+                for path in paths:
+                    if not path or any(not seg.strip() for seg in path.split(".")):
+                        raise ValueError(f"invalid URL argument path {path!r} for tool {tool!r}")
+                normalized_url_paths[tool] = paths
+        self.url_arg_paths = normalized_url_paths
+
         if (
             self.allowed_tools is None
             and not self.denied_tools
@@ -184,31 +259,70 @@ class ToolPolicy(BaseInvariant):
                 violations.append(f"tool {tool!r} called {call_count} time(s), limit is {limit}")
 
         if self.max_arg_values is not None and tool in self.max_arg_values:
-            if span.input is not None:
-                for path, bound in self.max_arg_values[tool].items():
-                    values = _extract_field_path(span.input, path)
-                    for raw in values:
-                        dec = _to_decimal(raw)
-                        if dec is None:
-                            violations.append(
-                                f"tool {tool!r} arg {path!r} is non-numeric; failing closed"
-                            )
-                        elif dec > Decimal(str(bound)):
-                            violations.append(
-                                f"tool {tool!r} arg {path!r}={dec} exceeds limit {bound}"
-                            )
+            for path, bound in self.max_arg_values[tool].items():
+                values = _extract_field_path(span.input, path) if span.input is not None else []
+                if not values:
+                    if not self.allow_missing_args:
+                        violations.append(
+                            f"tool {tool!r} missing bounded arg {path!r}; failing closed"
+                        )
+                    continue
+                for raw in values:
+                    dec = _to_decimal(raw)
+                    if dec is None:
+                        violations.append(
+                            f"tool {tool!r} arg {path!r} is non-numeric; failing closed"
+                        )
+                    elif dec > Decimal(str(bound)):
+                        violations.append(
+                            f"tool {tool!r} arg {path!r}={dec} exceeds limit {bound}"
+                        )
 
         if self.allowed_url_hosts is not None and tool in self.allowed_url_hosts:
+            allowed = self.allowed_url_hosts[tool]
+            if self.url_arg_paths is not None and tool in self.url_arg_paths:
+                for path in self.url_arg_paths[tool]:
+                    values = _extract_field_path(span.input, path) if span.input is not None else []
+                    if not values:
+                        if not self.allow_missing_args:
+                            violations.append(
+                                f"tool {tool!r} missing URL arg {path!r}; failing closed"
+                            )
+                        continue
+                    for raw in values:
+                        if not isinstance(raw, str):
+                            violations.append(
+                                f"tool {tool!r} URL arg {path!r} is not a string; failing closed"
+                            )
+                            continue
+                        parsed = urlparse(raw.strip())
+                        scheme = parsed.scheme.lower()
+                        host = parsed.hostname or ""
+                        if scheme not in ("http", "https") or not host or not _host_allowed(
+                            host, allowed
+                        ):
+                            violations.append(
+                                f"tool {tool!r} URL arg {path!r} must be an allowed http(s) URL"
+                            )
             if span.input is not None:
-                allowed = self.allowed_url_hosts[tool]
                 text = flatten_text(span.input)
-                for match in _URL_RE.finditer(text):
-                    parsed = urlparse(match.group())
-                    scheme = parsed.scheme.lower()
-                    host = parsed.hostname or ""
-                    if scheme not in ("http", "https") or not _host_allowed(host, allowed):
+                for _match in _SCHEME_REL_URL_RE.finditer(text):
+                    violations.append(
+                        f"tool {tool!r} scheme-relative URL not allowed"
+                    )
+                for match in _URI_RE.finditer(text):
+                    scheme = match.group(1).lower()
+                    if scheme in ("http", "https"):
+                        parsed = urlparse(match.group())
+                        host = parsed.hostname or ""
+                        if not host or not _host_allowed(host, allowed):
+                            violations.append(
+                                f"tool {tool!r} URL host {host or scheme!r} "
+                                f"not in allowed_url_hosts"
+                            )
+                    else:
                         violations.append(
-                            f"tool {tool!r} URL host {host or scheme!r} not in allowed_url_hosts"
+                            f"tool {tool!r} non-http(s) URI scheme {scheme!r} not allowed"
                         )
 
         return violations
@@ -216,13 +330,19 @@ class ToolPolicy(BaseInvariant):
     def check_span(self, trajectory: Trajectory, span: Span, stage: Stage) -> AssertionResult:
         if span.kind is not SpanKind.TOOL:
             return self.ok(stage, "non-tool span")
-        tool = span.tool_name or span.name
+        # EvaluationSession._close clears input on the focus copy to avoid
+        # re-scanning PII; read the recorded span so bounded args stay visible.
+        actual = next(
+            (s for s in reversed(trajectory.spans) if s.span_id == span.span_id),
+            span,
+        )
+        tool = actual.tool_name or actual.name
         call_count = sum(
             1
             for s in trajectory.spans
             if s.kind is SpanKind.TOOL and (s.tool_name or s.name) == tool
         )
-        violations = self._check_single_span(span, call_count)
+        violations = self._check_single_span(actual, call_count)
         if violations:
             return self.fail(
                 stage,
@@ -371,11 +491,21 @@ def find_hidden_instructions(
     """
     findings: list[Finding] = []
     if detect_unicode_tags:
+        allowed_spans = [(m.start(), m.end()) for m in _ALLOWED_FLAG_RE.finditer(text)]
         for match in _UNICODE_TAG_RE.finditer(text):
-            count = match.end() - match.start()
-            findings.append(
-                Finding("unicode_tag", match.start(), match.end(), f"[unicode_tag x{count}]")
-            )
+            # Subtract any allowed subdivision flag sequence from this tag run.
+            pos = match.start()
+            end = match.end()
+            for a_start, a_end in allowed_spans:
+                if a_end <= pos or a_start >= end:
+                    continue
+                if a_start > pos:
+                    findings.append(
+                        Finding("unicode_tag", pos, a_start, f"[unicode_tag x{a_start - pos}]")
+                    )
+                pos = max(pos, a_end)
+            if pos < end:
+                findings.append(Finding("unicode_tag", pos, end, f"[unicode_tag x{end - pos}]"))
     if detect_bidi_overrides:
         for match in _BIDI_OVERRIDE_RE.finditer(text):
             code = f"U+{ord(match.group()):04X}"
@@ -383,7 +513,9 @@ def find_hidden_instructions(
                 Finding("bidi_override", match.start(), match.end(), f"[bidi_override {code}]")
             )
     if detect_zero_width:
-        zw_matches = list(_ZERO_WIDTH_RE.finditer(text))
+        zw_matches = [
+            m for m in _ZERO_WIDTH_RE.finditer(text) if not _is_benign_joiner(text, m.start())
+        ]
         if len(zw_matches) >= min_zero_width:
             findings.append(
                 Finding(

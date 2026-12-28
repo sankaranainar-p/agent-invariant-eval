@@ -27,13 +27,17 @@
     events while keeping the root span status `ERROR`).
 * Pre-execution tool governance (`agent_eval.invariants.governance`):
   - `ToolPolicy` / `assert_tool_policy()`: global and per-agent tool allowlists/denylists,
-    per-tool call limits, numeric argument upper bounds, and URL hostname allowlists enforced
-    before tool execution (including tools invoked with `input=None`).
+    per-tool call limits, numeric argument upper bounds (missing bounded paths fail closed by
+    default; opt out with `allow_missing_args=True`), and URL hostname allowlists (blocking
+    scheme-relative URLs and non-HTTP(S) schemes, with `url_arg_paths` for structured URL
+    arguments) enforced before tool execution (including tools invoked with `input=None`).
   - `ToolSequence` / `assert_tool_sequence()`: enforces required prerequisite tools before a
     protected tool can execute.
   - `NoHiddenInstructions` / `assert_no_hidden_instructions()` / `find_hidden_instructions()`:
-    deterministic detection of invisible Unicode tag smuggling (`U+E0000`-`U+E007F`),
-    bidirectional overrides, excessive zero-width runs, and optional forbidden patterns.
+    deterministic detection of invisible Unicode tag smuggling (`U+E0000`-`U+E007F`, allowing
+    well-formed `gbeng`/`gbsct`/`gbwls` subdivision flags), bidirectional embedding/override/isolate
+    controls (allowing standalone LRM/RLM/ALM marks), suspicious zero-width runs (allowing ZWJ/ZWNJ
+    in emoji sequences and scripts that require them), and optional forbidden patterns.
 
 ## 0.6.4 (2026-12-08)
 
