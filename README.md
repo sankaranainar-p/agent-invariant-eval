@@ -218,6 +218,7 @@ output).
 | An invariant returns the wrong type | Failed (`block`) |
 | The registry is empty | Failed (`registry_not_empty`, `block`) |
 | The trajectory is completely empty (no input, output, spans or error) | `inconclusive` (`trace_not_empty`, `passed=False`) |
+| Evidence is partly missing (dropped spans, zeroed tokens or clocks) | Not detected; the run can pass |
 | The wrapped agent raises | Run fails (`agent_completed_without_error`), exception propagates |
 | A blocking invariant fails or is inconclusive with `enforce=True` | `InvariantViolation` is raised, output is not returned |
 | Telemetry export fails | Logged. The verdict is unchanged |
@@ -231,9 +232,9 @@ passing.
 
 **Never detected:** a corrupt but plausible value that still satisfies the contract (for
 example, a tool payload whose amount was altered from `42.5` to `425.0` before recording while
-the final answer quotes `$425.00`), or a span that the framework never recorded and that is
-not required by the contract. Span accounting detects accidental loss after recording; it is
-not tamper proof.
+the final answer quotes `$425.00`), clocks that were all changed in a consistent way, or a span
+that the framework never recorded and that is not required by the contract. Span accounting
+detects accidental loss after recording; it is not tamper proof.
 
 ### Invariants
 

@@ -61,7 +61,7 @@ class Span(BaseModel):
 
     span_id: str = Field(default_factory=new_span_id)
     parent_id: str | None = None
-    seq: int | None = None
+    seq: int | None = Field(default=None, ge=0)
     kind: SpanKind
     name: str
     agent_name: str | None = None
@@ -316,7 +316,7 @@ class Trajectory(BaseModel):
     end_ns: int | None = Field(default=None, ge=0)
     # Set when the wrapped agent raised an exception that was not handled.
     error: str | None = None
-    expected_span_count: int | None = None
+    expected_span_count: int | None = Field(default=None, ge=0)
     _index: _TrajectoryIndex | None = PrivateAttr(default=None)
 
     def _enable_index(self) -> None:
