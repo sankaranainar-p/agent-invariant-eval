@@ -11,6 +11,15 @@
   `6304`, `6759`, `6761`-`6763`; 13-19 digits) and RuPay (`60`, `508`, `6521`-`6522`, `81`, `82`;
   16 digits) IIN/BIN ranges, and exported `known_card_bin` from `agent_eval.invariants`.
 * `EvalReport`: added `schema_version: str = "1.0"` for versioned audit records.
+* Pre-execution tool governance (`agent_eval.invariants.governance`):
+  - `ToolPolicy` / `assert_tool_policy()`: global and per-agent tool allowlists/denylists,
+    per-tool call limits, numeric argument upper bounds, and URL hostname allowlists enforced
+    before tool execution (including tools invoked with `input=None`).
+  - `ToolSequence` / `assert_tool_sequence()`: enforces required prerequisite tools before a
+    protected tool can execute.
+  - `NoHiddenInstructions` / `assert_no_hidden_instructions()` / `find_hidden_instructions()`:
+    deterministic detection of invisible Unicode tag smuggling (`U+E0000`-`U+E007F`),
+    bidirectional overrides, excessive zero-width runs, and optional forbidden patterns.
 
 ## 0.6.4 (2026-12-08)
 
