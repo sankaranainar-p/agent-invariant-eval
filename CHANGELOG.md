@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.7.0 (2026-12-28)
+
 ### Added
 
 * `no_pii`: added built-in IBAN detection (`IbanDetector`, `iban_valid`, `"iban"` kind in
