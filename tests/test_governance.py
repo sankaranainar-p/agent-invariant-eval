@@ -357,6 +357,54 @@ def test_url_allowlist_blocks_scheme_relative_non_http_and_url_arg_paths():
                     pass
 
 
+def test_url_allowlist_permits_benign_free_text_and_blocks_disallowed_uris():
+    reg = InvariantRegistry(
+        [
+            assert_tool_policy(
+                allowed_url_hosts={"refund": ["ok.com"]},
+                url_arg_paths={"refund": ["callback_url"]},
+            )
+        ]
+    )
+
+    # Free text with colons or //TODO must pass.
+    for note in ("status:ok", "TXN:1001", "Re:invoice", "//TODO check later", "note //TODO"):
+        with EvaluationSession("prose-ok", invariants=reg) as session:
+            with session.tool(
+                "refund", input={"callback_url": "https://ok.com/cb", "note": note}
+            ):
+                pass
+            session.set_output("ok")
+        assert session.report is not None and session.report.passed, note
+
+    # Disallowed http(s) host, //evil.com/x, and mailto/javascript/data/file/ftp/gopher blocked.
+    bad_notes = [
+        "see https://evil.com/x",
+        "see http://evil.com/x",
+        "see //evil.com/x",
+        "email mailto:a@evil.com",
+        "run javascript:alert(1)",
+        "embed data:text/html,<script>",
+        "read file:///etc/passwd",
+        "fetch ftp://evil.com/a",
+        "old gopher://evil.com/1",
+    ]
+    for note in bad_notes:
+        with pytest.raises(InvariantViolation, match="tool_policy"):
+            with EvaluationSession("prose-bad", invariants=reg) as session:
+                with session.tool(
+                    "refund", input={"callback_url": "https://ok.com/cb", "note": note}
+                ):
+                    pass
+
+    # url_arg_paths stays strict (rejects status:ok, //TODO, bare host).
+    for bad_url in ("status:ok", "//TODO", "evil.com/x", "//ok.com/cb"):
+        with pytest.raises(InvariantViolation, match="tool_policy"):
+            with EvaluationSession("arg-strict", invariants=reg) as session:
+                with session.tool("refund", input={"callback_url": bad_url}):
+                    pass
+
+
 def test_no_hidden_instructions_allows_normal_unicode_and_blocks_smuggling():
     reg = InvariantRegistry([assert_no_hidden_instructions()])
 

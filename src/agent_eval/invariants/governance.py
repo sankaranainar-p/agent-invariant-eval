@@ -34,9 +34,15 @@ from agent_eval.invariants.topology import tool_span_failed
 from agent_eval.schemas import AssertionResult, Severity, Span, SpanKind, Stage, Trajectory
 
 _RUNTIME_STAGES: frozenset[Stage] = frozenset({Stage.SPAN, Stage.OUTPUT})
-_URI_RE = re.compile(r"(?<![A-Za-z0-9_.-])([a-zA-Z][a-zA-Z0-9+.-]{1,19}):([^\s\"'<>)\]}]+)")
+_HTTP_URL_RE = re.compile(r"(?<![A-Za-z0-9_.-])https?://[^\s\"'<>)\]}]+", re.IGNORECASE)
+_DISALLOWED_URI_RE = re.compile(
+    r"(?<![A-Za-z0-9_.-])(mailto|javascript|data|file|ftp|gopher):[^\s\"'<>)\]}]+",
+    re.IGNORECASE,
+)
 _SCHEME_REL_URL_RE = re.compile(
-    r"(?<![A-Za-z0-9:/])//[A-Za-z0-9.-]+(?::\d+)?(?:/[^\s\"'<>)\]}]*)?"
+    r"(?<![A-Za-z0-9:/])//(?:localhost(?::\d+)?|\[[0-9a-fA-F:]+\](?::\d+)?|"
+    r"[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+(?::\d+)?|[A-Za-z0-9-]+:\d+)(?:/[^\s\"'<>)\]}]*)?",
+    re.IGNORECASE,
 )
 _UNICODE_TAG_RE = re.compile(r"[\U000E0000-\U000E007F]+")
 _ALLOWED_FLAG_TAGS: tuple[str, ...] = tuple(
@@ -307,23 +313,20 @@ class ToolPolicy(BaseInvariant):
             if span.input is not None:
                 text = flatten_text(span.input)
                 for _match in _SCHEME_REL_URL_RE.finditer(text):
-                    violations.append(
-                        f"tool {tool!r} scheme-relative URL not allowed"
-                    )
-                for match in _URI_RE.finditer(text):
-                    scheme = match.group(1).lower()
-                    if scheme in ("http", "https"):
-                        parsed = urlparse(match.group())
-                        host = parsed.hostname or ""
-                        if not host or not _host_allowed(host, allowed):
-                            violations.append(
-                                f"tool {tool!r} URL host {host or scheme!r} "
-                                f"not in allowed_url_hosts"
-                            )
-                    else:
+                    violations.append(f"tool {tool!r} scheme-relative URL not allowed")
+                for match in _HTTP_URL_RE.finditer(text):
+                    parsed = urlparse(match.group())
+                    host = parsed.hostname or ""
+                    if not host or not _host_allowed(host, allowed):
                         violations.append(
-                            f"tool {tool!r} non-http(s) URI scheme {scheme!r} not allowed"
+                            f"tool {tool!r} URL host {host or parsed.scheme.lower()!r} "
+                            f"not in allowed_url_hosts"
                         )
+                for match in _DISALLOWED_URI_RE.finditer(text):
+                    scheme = match.group(1).lower()
+                    violations.append(
+                        f"tool {tool!r} non-http(s) URI scheme {scheme!r} not allowed"
+                    )
 
         return violations
 

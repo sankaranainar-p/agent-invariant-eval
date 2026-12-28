@@ -125,6 +125,9 @@ def _chat_descendants(root_id: str, children: Mapping[str, list[Span]]) -> list[
         if span.span_id in visited:
             continue
         visited.add(span.span_id)
+        if span.kind is SpanKind.AGENT:
+            # Nested agent spans own their own chat descendants.
+            continue
         if span.kind is SpanKind.LLM:
             result.append(span)
         stack.extend(children.get(span.span_id, ()))
@@ -220,7 +223,12 @@ class EvidenceComplete(BaseInvariant):
                     span_ids.append(span.span_id)
                 if tool_name in c.required_tool_fields:
                     for path in c.required_tool_fields[tool_name]:
-                        if span.output is None or not _extract_field_path(span.output, path):
+                        extracted = (
+                            _extract_field_path(span.output, path)
+                            if span.output is not None
+                            else []
+                        )
+                        if not any(v is not None for v in extracted):
                             gaps.append(
                                 f"missing required field {path!r} on tool span "
                                 f"{span.span_id}: {tool_name}"
@@ -238,15 +246,21 @@ class EvidenceComplete(BaseInvariant):
                     for s in trajectory.spans
                     if s.kind is SpanKind.AGENT and (s.agent_name or s.name) == agent
                 ]
-                chat_spans = [
-                    s
+                chat_spans_by_id: dict[str, Span] = {
+                    s.span_id: s
                     for s in trajectory.spans
                     if s.kind is SpanKind.LLM and s.agent_name == agent
-                ]
-                if not agent_spans and not chat_spans:
+                }
+                desc_by_agent_span: dict[str, list[Span]] = {}
+                for agent_span in agent_spans:
+                    desc_chats = _chat_descendants(agent_span.span_id, children)
+                    desc_by_agent_span[agent_span.span_id] = desc_chats
+                    for ch in desc_chats:
+                        chat_spans_by_id.setdefault(ch.span_id, ch)
+                if not agent_spans and not chat_spans_by_id:
                     gaps.append(f"missing input tokens for agent: {agent}")
                     continue
-                for chat in chat_spans:
+                for chat in chat_spans_by_id.values():
                     if chat.input_tokens <= 0:
                         gaps.append(
                             f"missing input tokens on chat span {chat.span_id} for agent: {agent}"
@@ -254,7 +268,7 @@ class EvidenceComplete(BaseInvariant):
                         span_ids.append(chat.span_id)
                 for agent_span in agent_spans:
                     if agent_span.input_tokens <= 0:
-                        desc_chats = _chat_descendants(agent_span.span_id, children)
+                        desc_chats = desc_by_agent_span[agent_span.span_id]
                         if not desc_chats or any(ch.input_tokens <= 0 for ch in desc_chats):
                             gaps.append(
                                 f"missing input tokens on agent span "
