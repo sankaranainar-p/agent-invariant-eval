@@ -587,6 +587,7 @@ def test_cross_context_exit_does_not_clobber_outer_session():
     with EvaluationSession("outer", invariants=default_registry()) as outer:
         inner = EvaluationSession("inner", invariants=default_registry())
         contextvars.copy_context().run(inner.__enter__)
+        inner.set_output("ok")
         inner.__exit__(None, None, None)
         assert current_session() is outer
         outer.set_output("ok")
@@ -729,6 +730,6 @@ def test_eval_report_schema_version():
     with EvaluationSession("ver", invariants=default_registry()) as session:
         session.set_output("ok")
     assert session.report is not None
-    assert session.report.schema_version == "1.0"
+    assert session.report.schema_version == "1.1"
     dumped = json.loads(session.report.model_dump_json())
-    assert dumped["schema_version"] == "1.0"
+    assert dumped["schema_version"] == "1.1"

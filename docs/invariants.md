@@ -21,6 +21,7 @@ Opt-in governance invariants (register explicitly when needed):
 | `tool_policy` | `assert_tool_policy(...)` | span (pre-execution), output | Global/per-agent tool allowlists/denylists, per-tool call caps, numeric argument upper bounds, and URL hostname allowlists |
 | `tool_sequence` | `assert_tool_sequence(prerequisites=...)` | span (pre-execution), output | Protected tools cannot execute until required prerequisite tools have succeeded |
 | `no_hidden_instructions` | `assert_no_hidden_instructions(...)` | input, span, output | No invisible Unicode tag smuggling, bidi overrides, excessive zero-width runs, or forbidden structural patterns |
+| `evidence_complete` | `assert_evidence_complete(contract)` | output | Verifies required agents, tools, tokens, timestamps, outputs and span accounting; returns `inconclusive` on gaps |
 
 ## Writing your own invariant
 

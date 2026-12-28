@@ -10,7 +10,21 @@
 * `pci_compliant`: extended `known_card_bin()` with Maestro (`5018`, `5020`, `5038`, `5893`,
   `6304`, `6759`, `6761`-`6763`; 13-19 digits) and RuPay (`60`, `508`, `6521`-`6522`, `81`, `82`;
   16 digits) IIN/BIN ranges, and exported `known_card_bin` from `agent_eval.invariants`.
-* `EvalReport`: added `schema_version: str = "1.0"` for versioned audit records.
+* `EvalReport`: added `schema_version: str = "1.1"` for versioned audit records and a third
+  verdict `"inconclusive"` (`AssertionResult.inconclusive`, `BaseInvariant.inconclusive()`,
+  `summary()` prints `INCONCLUSIVE`).
+* Evidence completeness (`agent_eval.invariants.evidence`):
+  - Added `EvidenceContract`, `EvidenceComplete` (`evidence_complete`), `assert_evidence_complete()`,
+    and `default_registry(..., evidence=...)` to fail closed with `verdict="inconclusive"` when
+    required agents, tools, inputs, outputs, timestamps, closed spans, tool outputs, token counts,
+    or span accounting are missing.
+  - Added `Span.seq`, `Trajectory.expected_span_count`, and OpenTelemetry attributes
+    `agent_eval.seq` and `agent_eval.expected_span_count`.
+  - Empty trajectories (no input, output, spans or error) now return an inconclusive blocking
+    result (`trace_not_empty`) at `Stage.OUTPUT` even without a contract.
+  - `FrontierRunner` (`EvalCase.expect`, `CaseResult.verdict`/`expected`) and `TelemetryEmitter`
+    now propagate `"inconclusive"` (omitting `gen_ai.evaluation.score.value` on inconclusive
+    events while keeping the root span status `ERROR`).
 * Pre-execution tool governance (`agent_eval.invariants.governance`):
   - `ToolPolicy` / `assert_tool_policy()`: global and per-agent tool allowlists/denylists,
     per-tool call limits, numeric argument upper bounds, and URL hostname allowlists enforced

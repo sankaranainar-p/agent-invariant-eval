@@ -70,7 +70,9 @@ EVAL_STAGE = "agent_eval.stage"
 EVAL_EVIDENCE = "agent_eval.evidence"
 EVAL_SPAN_IDS = "agent_eval.span_ids"
 EVAL_SPAN_ID = "agent_eval.span_id"
+EVAL_SEQ = "agent_eval.seq"
 EVAL_TRACE_ID = "agent_eval.trace_id"
+EVAL_EXPECTED_SPAN_COUNT = "agent_eval.expected_span_count"
 EVAL_POLICY_HASH = "agent_eval.policy_hash"
 TRAJECTORY_PREFIX = "agent_eval.trajectory."
 METRIC_PREFIX = "agent_eval.metric."
@@ -156,6 +158,8 @@ def span_attributes(span: Span) -> dict[str, str | int | float | bool]:
     attributes: dict[str, str | int | float | bool] = dict(span.attributes)
     attributes[GEN_AI_OPERATION_NAME] = span.kind.value
     attributes[EVAL_SPAN_ID] = span.span_id
+    if span.seq is not None:
+        attributes[EVAL_SEQ] = span.seq
     if span.agent_name:
         attributes[GEN_AI_AGENT_NAME] = span.agent_name
     if span.tool_name:
@@ -217,6 +221,8 @@ class TelemetryEmitter:
         }
         if trajectory.model:
             root_attributes[GEN_AI_REQUEST_MODEL] = trajectory.model
+        if trajectory.expected_span_count is not None:
+            root_attributes[EVAL_EXPECTED_SPAN_COUNT] = trajectory.expected_span_count
         for key, value in trajectory.metrics().items():
             root_attributes[TRAJECTORY_PREFIX + key] = value
 
@@ -294,11 +300,14 @@ class TelemetryEmitter:
         for result in report.results:
             attributes: dict[str, str | int | float | bool | list[str]] = {
                 GEN_AI_EVALUATION_NAME: result.invariant,
-                GEN_AI_EVALUATION_SCORE_VALUE: 1.0 if result.passed else 0.0,
-                GEN_AI_EVALUATION_SCORE_LABEL: "pass" if result.passed else "fail",
                 EVAL_SEVERITY: result.severity.value,
                 EVAL_STAGE: result.stage.value,
             }
+            if result.inconclusive:
+                attributes[GEN_AI_EVALUATION_SCORE_LABEL] = "inconclusive"
+            else:
+                attributes[GEN_AI_EVALUATION_SCORE_VALUE] = 1.0 if result.passed else 0.0
+                attributes[GEN_AI_EVALUATION_SCORE_LABEL] = "pass" if result.passed else "fail"
             if result.message:
                 attributes[GEN_AI_EVALUATION_EXPLANATION] = result.message
             if result.evidence:

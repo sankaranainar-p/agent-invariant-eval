@@ -205,16 +205,35 @@ contain cycles even though the span graph cannot, and the loop analyzer works on
 
 ### Fail closed
 
-Anything other than a clean, explicit pass is a failure:
+Every invariant check fails closed on errors, and runs can end in one of three verdicts:
+`pass`, `block` (a blocking invariant found a violation) or `inconclusive` (required trace
+evidence was missing; `report.passed` is still `False` and `enforce=True` still withholds the
+output).
+
+**Without an `EvidenceContract`:**
 
 | Situation | Outcome |
 |---|---|
-| An invariant raises an exception | Recorded as a failed, blocking assertion |
-| An invariant returns the wrong type | Failed |
-| The registry is empty | Failed (`registry_not_empty`) |
+| An invariant raises an exception | Recorded as a failed, blocking assertion (`block`) |
+| An invariant returns the wrong type | Failed (`block`) |
+| The registry is empty | Failed (`registry_not_empty`, `block`) |
+| The trajectory is completely empty (no input, output, spans or error) | `inconclusive` (`trace_not_empty`, `passed=False`) |
 | The wrapped agent raises | Run fails (`agent_completed_without_error`), exception propagates |
-| A blocking invariant fails with `enforce=True` | `InvariantViolation` is raised, output is not returned |
+| A blocking invariant fails or is inconclusive with `enforce=True` | `InvariantViolation` is raised, output is not returned |
 | Telemetry export fails | Logged. The verdict is unchanged |
+
+**With an `EvidenceContract` (`assert_evidence_complete` / `default_registry(evidence=...)`):**
+missing required agents or tools, unclosed spans (`end_ns is None`), zeroed clocks
+(`start_ns == 0`), missing tool outputs on `OK` spans, zeroed token counts on declared
+`token_agents`, missing inputs/outputs, and span-accounting gaps (lost or duplicated spans via
+`Span.seq` and `Trajectory.expected_span_count`) all return `inconclusive` instead of silently
+passing.
+
+**Never detected:** a corrupt but plausible value that still satisfies the contract (for
+example, a tool payload whose amount was altered from `42.5` to `425.0` before recording while
+the final answer quotes `$425.00`), or a span that the framework never recorded and that is
+not required by the contract. Span accounting detects accidental loss after recording; it is
+not tamper proof.
 
 ### Invariants
 

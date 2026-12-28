@@ -187,6 +187,27 @@ class BaseInvariant(ABC):
             metrics=metrics,
         )
 
+    def inconclusive(
+        self,
+        stage: Stage,
+        message: str,
+        *,
+        evidence: Iterable[str] = (),
+        span_ids: Iterable[str] = (),
+        **metrics: float,
+    ) -> AssertionResult:
+        return AssertionResult(
+            invariant=self.name,
+            passed=False,
+            inconclusive=True,
+            severity=self.severity,
+            stage=stage,
+            message=message,
+            evidence=list(evidence),
+            span_ids=list(dict.fromkeys(span_ids)),
+            metrics=metrics,
+        )
+
     # ---- execution --------------------------------------------------------------
 
     def evaluate(
@@ -254,6 +275,7 @@ class InvariantRegistry:
     """Ordered, fail-closed collection of invariants."""
 
     EMPTY_SENTINEL = "registry_not_empty"
+    EMPTY_TRACE_SENTINEL = "trace_not_empty"
 
     def __init__(self, invariants: Iterable[BaseInvariant] = ()) -> None:
         self._invariants: dict[str, BaseInvariant] = {}
@@ -319,6 +341,23 @@ class InvariantRegistry:
                     severity=Severity.BLOCK,
                     stage=stage,
                     message="no invariants registered; failing closed",
+                )
+            ]
+        if (
+            stage is Stage.OUTPUT
+            and trajectory.input is None
+            and trajectory.final_output is None
+            and not trajectory.spans
+            and trajectory.error is None
+        ):
+            return [
+                AssertionResult(
+                    invariant=self.EMPTY_TRACE_SENTINEL,
+                    passed=False,
+                    inconclusive=True,
+                    severity=Severity.BLOCK,
+                    stage=stage,
+                    message="empty trajectory has no input, output, spans or error; failing closed",
                 )
             ]
         return [

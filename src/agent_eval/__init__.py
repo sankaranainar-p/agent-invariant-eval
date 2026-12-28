@@ -10,8 +10,11 @@ from agent_eval.decorators import (
 )
 from agent_eval.invariants import (
     BaseInvariant,
+    EvidenceComplete,
+    EvidenceContract,
     InvariantRegistry,
     InvariantViolation,
+    assert_evidence_complete,
     assert_no_context_bloat,
     assert_no_hidden_instructions,
     assert_no_pii,
@@ -43,6 +46,8 @@ __all__ = [
     "BaseInvariant",
     "EvalReport",
     "EvaluationSession",
+    "EvidenceComplete",
+    "EvidenceContract",
     "InvariantPolicy",
     "InvariantRegistry",
     "InvariantViolation",
@@ -56,6 +61,7 @@ __all__ = [
     "Stage",
     "Trajectory",
     "__version__",
+    "assert_evidence_complete",
     "assert_no_context_bloat",
     "assert_no_hidden_instructions",
     "assert_no_pii",

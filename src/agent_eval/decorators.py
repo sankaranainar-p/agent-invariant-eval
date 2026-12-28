@@ -194,6 +194,7 @@ class EvaluationSession:
         self._lock = threading.RLock()
         self._token: contextvars.Token[EvaluationSession | None] | None = None
         self._prechecked_inputs: dict[str, Any] = {}
+        self._next_seq: int = 0
         self._emitted = False
 
     # ---- lifecycle --------------------------------------------------------------
@@ -320,6 +321,8 @@ class EvaluationSession:
         if span.parent_id is None and stack:
             span.parent_id = stack[-1].span_id
         with self._lock:
+            span.seq = self._next_seq
+            self._next_seq += 1
             if span.start_ns == 0:
                 span.start_ns = self.clock()
             if span.end_ns is None:
@@ -350,6 +353,7 @@ class EvaluationSession:
         if self.report is not None:
             return
         self.trajectory.end_ns = self.clock()
+        self.trajectory.expected_span_count = self._next_seq
         report = self.registry.evaluate(self.trajectory, Stage.OUTPUT)
         if self.trajectory.error is not None:
             error_type = self.trajectory.error.split(":", 1)[0]
@@ -412,6 +416,8 @@ class EvaluationSession:
         if not explicit_parent and stack:
             span.parent_id = stack[-1].span_id
         with self._lock:
+            span.seq = self._next_seq
+            self._next_seq += 1
             span.start_ns = self.clock()
             self.trajectory.spans.append(span)
             self.trajectory._index_append(span)

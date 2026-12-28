@@ -82,7 +82,7 @@ class EvalCase(BaseModel):
 
     id: str
     input: Any
-    expect: Literal["pass", "block"] = "pass"
+    expect: Literal["pass", "block", "inconclusive"] = "pass"
     expected_violations: list[str] = Field(default_factory=list)
     metadata: dict[str, Any] = Field(default_factory=dict)
 
@@ -91,8 +91,8 @@ class CaseResult(BaseModel):
     case_id: str
     model: str
     passed: bool
-    verdict: Literal["pass", "block"]
-    expected: Literal["pass", "block"]
+    verdict: Literal["pass", "block", "inconclusive"]
+    expected: Literal["pass", "block", "inconclusive"]
     violations: list[str] = Field(default_factory=list)
     latency_ms: float = 0.0
     input_tokens: int = 0
@@ -316,11 +316,11 @@ class FrontierRunner:
     ) -> CaseResult:
         report = session.report
         if report is None:  # defensive: no verdict means blocked
-            verdict: Literal["pass", "block"] = "block"
+            verdict: Literal["pass", "block", "inconclusive"] = "block"
             violations: list[str] = []
             metrics: dict[str, float] = session.trajectory.metrics()
         else:
-            verdict = "pass" if report.passed else "block"
+            verdict = report.verdict
             violations = report.violated_names
             metrics = report.metrics
         matched = verdict == case.expect and set(case.expected_violations) <= set(violations)

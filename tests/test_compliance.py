@@ -285,7 +285,9 @@ def test_registry_fails_closed():
     assert empty.passed is False
     assert empty.violated_names == ["registry_not_empty"]
 
-    report = InvariantRegistry([_Crashes(), _ReturnsGarbage()]).evaluate(Trajectory())
+    report = InvariantRegistry([_Crashes(), _ReturnsGarbage()]).evaluate(
+        Trajectory(final_output="ok")
+    )
     assert report.passed is False
     assert report.violated_names == ["crashes", "garbage"]
 

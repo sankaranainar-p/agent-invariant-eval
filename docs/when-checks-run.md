@@ -8,7 +8,7 @@ unsafe tool calls, runaway routing and ungrounded answers are stopped as early a
 | Input (`Stage.INPUT`) | On `session.set_input()`, before any agent or tool code runs | `no_pii`, `pci_compliant` |
 | Pre-execution (`Stage.SPAN`) | When any span (`agent`, `tool`, `llm`) opens with `input` set, before the `with` body runs | `no_pii`, `pci_compliant`, `valid_span_dag`, `no_routing_loops`, `no_context_bloat`, `sla_bounds` |
 | Span (`Stage.SPAN`) | When a span exits, or immediately in `session.record_span()` | `no_pii`, `pci_compliant`, `valid_span_dag`, `no_routing_loops`, `no_context_bloat`, `sla_bounds` |
-| Output (`Stage.OUTPUT`) | On session exit or `session.finalize()`, before the final output is returned | All registered invariants (including `numeric_grounding` and `no_swallowed_tool_failures`) |
+| Output (`Stage.OUTPUT`) | On session exit or `session.finalize()`, before the final output is returned | All registered invariants (including `numeric_grounding`, `no_swallowed_tool_failures` and `evidence_complete`) |
 
 ## Pre-execution blocking
 
@@ -41,6 +41,8 @@ Anything other than a clean, explicit pass is treated as a failure:
 | An invariant raises an exception | Recorded as a failed, blocking assertion |
 | An invariant returns the wrong type | Recorded as failed |
 | The registry is empty | Failed (`registry_not_empty`) |
+| The trajectory is completely empty | Inconclusive (`trace_not_empty`, `passed=False`) |
+| Required trace evidence is missing (with `EvidenceContract`) | Inconclusive (`evidence_complete`, `passed=False`) |
 | The wrapped agent raises | Run fails (`agent_completed_without_error`), exception propagates |
-| A blocking invariant fails with `enforce=True` | `InvariantViolation` is raised, output is not released |
+| A blocking invariant fails or is inconclusive with `enforce=True` | `InvariantViolation` is raised, output is not released |
 | Telemetry export fails | Logged; the verdict is unchanged |
